@@ -36,6 +36,7 @@ oxin.border_width = 2                   -- frame around windows; 0 = none
 oxin.border_color_focused = { 0.35, 0.65, 1.0 }    -- window with keyboard focus
 oxin.border_color_unfocused = { 0.25, 0.25, 0.25 } -- every other window
 oxin.float_size = { 60, 60 }            -- default float size, % of usable area
+oxin.focus_follows_mouse = false        -- true: the window the pointer enters gets focus
 
 -- Touch: whether the bottom gesture target draws a visible pill.
 oxin.gesture_handle = "visible"         -- visible | hidden

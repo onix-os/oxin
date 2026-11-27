@@ -262,6 +262,11 @@ pub struct Config {
     /// wanted for a remote-desktop server, so the remote user can drive the
     /// tiling; off by default so an on-screen keyboard only types.
     pub virtual_keyboard_binds: bool,
+    /// Whether the window the pointer enters gets keyboard focus, as if
+    /// clicked (sloppy focus). Only entering another window counts, so
+    /// keyboard navigation is not undone by the mouse moving. Off by default:
+    /// click to focus.
+    pub focus_follows_mouse: bool,
 }
 
 impl Default for Config {
@@ -289,6 +294,7 @@ impl Default for Config {
             gesture_handle_visible: true,
             shortcuts_inhibit: true,
             virtual_keyboard_binds: false,
+            focus_follows_mouse: false,
         }
     }
 }

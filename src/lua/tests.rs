@@ -418,6 +418,24 @@ mod settings {
     }
 
     #[test]
+    fn focus_follows_mouse_is_an_opt_in_boolean() {
+        let cfg = load("").expect("loads");
+        assert!(!cfg.focus_follows_mouse, "click to focus by default");
+        let cfg = load(
+            r#"
+                assert(oxin.focus_follows_mouse == false)
+                oxin.focus_follows_mouse = true
+                assert(oxin.focus_follows_mouse)
+            "#,
+        )
+        .expect("loads");
+        assert!(cfg.focus_follows_mouse);
+        let err =
+            load(r#"oxin.focus_follows_mouse = "yes""#).expect_err("a string is not a switch");
+        assert!(err.contains("true or false"), "{err}");
+    }
+
+    #[test]
     fn remote_desktop_switches_are_booleans_with_safe_defaults() {
         let cfg = load("").expect("loads");
         assert!(

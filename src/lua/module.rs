@@ -37,6 +37,7 @@ const SETTINGS: &[&str] = &[
     "border_color_focused",
     "border_color_unfocused",
     "float_size",
+    "focus_follows_mouse",
     "gesture_handle",
     "keyboard",
     "shortcuts_inhibit",
@@ -189,6 +190,7 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
     for (name, on) in [
         ("shortcuts_inhibit", cfg.shortcuts_inhibit),
         ("virtual_keyboard_binds", cfg.virtual_keyboard_binds),
+        ("focus_follows_mouse", cfg.focus_follows_mouse),
     ] {
         oxin.set_raw(&ctx, name.into_value(ctx), on.into_value(ctx))?;
     }
@@ -322,6 +324,7 @@ fn apply<'gc>(
         }
         "shortcuts_inhibit" => cfg.shortcuts_inhibit = want_boolean(name, value)?,
         "virtual_keyboard_binds" => cfg.virtual_keyboard_binds = want_boolean(name, value)?,
+        "focus_follows_mouse" => cfg.focus_follows_mouse = want_boolean(name, value)?,
         "keys" | "hold" | "gestures" | "monitors" | "scratchpads" | "action" | "on" | "spawn"
         | "workspace" | "workspaces" => {
             return Err(format!(

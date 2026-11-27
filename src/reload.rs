@@ -10,7 +10,7 @@
 use std::mem;
 
 use crate::config::Config;
-use crate::ffi::oxide_cursor_set_gestures;
+use crate::ffi::{oxide_cursor_set_focus_follows_mouse, oxide_cursor_set_gestures};
 use crate::input::handle_gesture;
 use crate::keybindings::cancel_hold;
 use crate::lua;
@@ -119,6 +119,8 @@ unsafe fn apply(server: &mut Server, old: &Config) {
         server.shortcuts_inhibit,
         server.config.shortcuts_inhibit,
     );
+
+    oxide_cursor_set_focus_follows_mouse(server.cursor, server.config.focus_follows_mouse);
 
     // Only field writes in the shim. Never reached while locked (refused
     // above), so this cannot re-enable gestures under a lock screen.

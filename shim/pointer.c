@@ -77,7 +77,39 @@ void focus_surface(struct oxide_pointer *p, struct wlr_surface *surface) {
     }
 }
 
-static void process_motion(struct oxide_pointer *p, uint32_t time) {
+// Focus follows mouse (oxin.focus_follows_mouse): give keyboard focus to the
+// window the pointer has just entered. Only an *enter* counts — the hovered
+// root differs from the one the seat's pointer focus was on (wlroots clears
+// that when its surface is destroyed, so it never dangles) — so moving inside
+// a window, or over a gap, never undoes keyboard navigation. Only toplevels
+// are focused this way, never bars, popups or an on-screen keyboard; and
+// hover never takes focus from a lock or layer surface that holds it.
+static void maybe_hover_focus(struct oxide_pointer *p,
+        struct wlr_surface *prev, struct wlr_surface *surface) {
+    // A held button is a text selection or a drag leaving its window: focus
+    // stays where the press was.
+    if (!p->focus_follows_mouse || p->seat->pointer_state.button_count > 0) {
+        return;
+    }
+    struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+    struct wlr_surface *prev_root =
+            prev != NULL ? wlr_surface_get_root_surface(prev) : NULL;
+    if (root == prev_root || wlr_xdg_toplevel_try_from_wlr_surface(root) == NULL) {
+        return;
+    }
+    struct wlr_surface *focused = p->seat->keyboard_state.focused_surface;
+    if (focused != NULL && wlr_xdg_toplevel_try_from_wlr_surface(
+            wlr_surface_get_root_surface(focused)) == NULL) {
+        return;
+    }
+    focus_surface(p, root);
+}
+
+// `may_focus` is false for a compositor warp: it puts the cursor in the middle
+// of an output to move focus there, and must not then hand focus to whatever
+// window happens to be under that point.
+static void process_motion(struct oxide_pointer *p, uint32_t time,
+        bool may_focus) {
     // An active grab owns the cursor: the grabbed window follows it and no
     // client sees enter/motion until the grab ends.
     if (p->grab_motion_callback != NULL
@@ -93,6 +125,10 @@ static void process_motion(struct oxide_pointer *p, uint32_t time) {
         wlr_cursor_set_xcursor(p->cursor, p->cursor_mgr, "default");
         wlr_seat_pointer_clear_focus(p->seat);
     } else {
+        if (may_focus) {
+            maybe_hover_focus(p, p->seat->pointer_state.focused_surface,
+                    surface);
+        }
         wlr_seat_pointer_notify_enter(p->seat, surface, sx, sy);
         wlr_seat_pointer_notify_motion(p->seat, time, sx, sy);
     }
@@ -102,14 +138,14 @@ void handle_cursor_motion(void *userdata, void *data) {
     struct oxide_pointer *p = userdata;
     struct wlr_pointer_motion_event *e = data;
     wlr_cursor_move(p->cursor, &e->pointer->base, e->delta_x, e->delta_y);
-    process_motion(p, e->time_msec);
+    process_motion(p, e->time_msec, true);
 }
 
 void handle_cursor_motion_absolute(void *userdata, void *data) {
     struct oxide_pointer *p = userdata;
     struct wlr_pointer_motion_absolute_event *e = data;
     wlr_cursor_warp_absolute(p->cursor, &e->pointer->base, e->x, e->y);
-    process_motion(p, e->time_msec);
+    process_motion(p, e->time_msec, true);
 }
 
 void handle_cursor_button(void *userdata, void *data) {
@@ -306,7 +342,13 @@ void oxide_cursor_warp(struct wlr_cursor *cursor, double x, double y) {
     // has pointer focus until the pointer next moved. Process it as one.
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    process_motion(p, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000));
+    process_motion(p, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000),
+            false);
+}
+
+void oxide_cursor_set_focus_follows_mouse(struct wlr_cursor *cursor, bool on) {
+    struct oxide_pointer *p = cursor->data;
+    p->focus_follows_mouse = on;
 }
 
 void oxide_cursor_set_keyboard_height(struct wlr_cursor *cursor, int height) {

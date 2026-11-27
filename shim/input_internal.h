@@ -39,6 +39,9 @@ struct oxide_pointer {
     // Rust side can keep its own focus bookkeeping in sync with the seat.
     oxide_callback focus_callback;
     void *focus_userdata;
+    // oxin.focus_follows_mouse: entering a window focuses it, as a click
+    // would (see maybe_hover_focus).
+    bool focus_follows_mouse;
     // Rust pointer-grab hooks (Mod+drag move/resize of floating windows).
     // The button hook decides whether a press starts / a release ends a grab;
     // the motion hook applies an active grab. Either returning true means

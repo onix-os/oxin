@@ -29,7 +29,8 @@ automatically to fill the screen instead of floating and overlapping.
   reported with its line and 0xin starts on defaults anyway.
 - **Plugins** — a neovim-shaped runtimepath (`plugin/` runs, `lua/` is required,
   `after/` last), so config somebody else wrote drops in as a directory.
-- **Pointer + cursor** with click-to-focus.
+- **Pointer + cursor** with click-to-focus, or focus-follows-mouse
+  (`oxin.focus_follows_mouse = true`).
 - Runs real **xdg-shell apps** (terminals, browsers, …), with their **menus and
   popups** — kept on screen near an edge, and nested submenus included.
 - Runs on a **real TTY** via libseat/logind, and **survives VT switching**
@@ -253,6 +254,7 @@ oxin.corner_radius  = 0
 oxin.border_width   = 0
 oxin.border_color_focused   = { 0.35, 0.65, 1.0 }
 oxin.border_color_unfocused = { 0.25, 0.25, 0.25 }
+oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets focus
 
 -- Explicit position for a named output (connector name, as logged:
 -- "output <name> online..."). Unlisted outputs keep auto-placement.
@@ -547,6 +549,14 @@ border's width on each side of its tile, so `gap` stays the space between two
 borders. Fullscreen windows have no border. The border is drawn by the scene
 graph rather than a shader, so it works on every renderer and costs nothing
 per frame. It only changes when a window resizes or focus moves.
+
+`focus_follows_mouse = true` gives keyboard focus to the window the pointer
+enters, as a click would. Only entering a *different* window counts, so moving
+the mouse inside a window, or across a gap, never undoes focus you moved with
+the keyboard. Holding a button (a text selection, a drag) keeps focus where the
+press was. Bars, popups and an on-screen keyboard are never focused by hover,
+and hover never takes focus from a lock screen or a focused layer surface such
+as a launcher. Off by default: click to focus.
 
 0xin also implements `wlr-output-power-management-unstable-v1`, so a client
 can request a real DPMS power-off/on per output — independent of, and

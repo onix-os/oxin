@@ -457,6 +457,9 @@ void oxide_cursor_set_keyboard_height(struct wlr_cursor *cursor, int height);
 // Move the cursor to layout coordinates (x, y) and update pointer focus as a
 // motion would. Moving the cursor is how focus moves to another output.
 void oxide_cursor_warp(struct wlr_cursor *cursor, double x, double y);
+// Focus follows mouse: when on, the window the pointer enters gets keyboard
+// focus as if clicked. Warps, held buttons and grabs never move focus.
+void oxide_cursor_set_focus_follows_mouse(struct wlr_cursor *cursor, bool on);
 // Disable compositor gestures and cancel active touch sequences while locked;
 // restore the configured gesture mask when unlocked.
 void oxide_cursor_set_locked(struct wlr_cursor *cursor, bool locked);
