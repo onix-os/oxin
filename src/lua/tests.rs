@@ -475,6 +475,21 @@ mod settings {
     }
 
     #[test]
+    fn tile_resize_is_on_by_default_and_a_boolean() {
+        assert!(load("").expect("loads").tile_resize);
+        let cfg = load(
+            r#"
+                assert(oxin.tile_resize == true)
+                oxin.tile_resize = false
+            "#,
+        )
+        .expect("loads");
+        assert!(!cfg.tile_resize);
+        let err = load("oxin.tile_resize = 0").expect_err("not a switch");
+        assert!(err.contains("true or false"), "{err}");
+    }
+
+    #[test]
     fn focus_follows_mouse_is_an_opt_in_boolean() {
         let cfg = load("").expect("loads");
         assert!(!cfg.focus_follows_mouse, "click to focus by default");

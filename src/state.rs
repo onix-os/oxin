@@ -30,6 +30,18 @@ pub(crate) enum GrabMode {
     /// Mod+left-drag of a tiled window: it stays put while a preview shows
     /// where it would be dropped (`crate::tile_drag`).
     TileMove,
+    /// Mod+right-drag of a tiled window: its edges follow the mouse
+    /// (`crate::tile_resize`).
+    TileResize,
+}
+
+/// Which of a tiled window's edges a Mod+right-drag moves — at most one per
+/// axis — and where each divider was when the drag began, so it can follow
+/// the mouse from there.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TileResizeGrab {
+    pub(crate) x: Option<(crate::config::Direction, i32)>,
+    pub(crate) y: Option<(crate::config::Direction, i32)>,
 }
 
 /// How many frames to force-repaint after an output comes up or the VT resumes.
@@ -132,6 +144,8 @@ pub(crate) struct Server {
     /// The translucent box showing where a tile drag would drop (opaque —
     /// a `wlr_scene_rect`); null when no tile drag is under way.
     pub(crate) drag_preview: *mut c_void,
+    /// The edges a tile resize (`GrabMode::TileResize`) moves.
+    pub(crate) tile_resize: TileResizeGrab,
     /// The window drawn with the focused border color: the one holding
     /// keyboard focus, tracked from the seat's own focus-change signal
     /// (`toplevel::handle_keyboard_focus_change`), so every route focus can

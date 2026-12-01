@@ -166,7 +166,8 @@ pub(crate) unsafe fn end_grab(server: &mut Server) {
 /// Called by the shim for every pointer button. Returning true consumes the
 /// event. A press with the primary modifier held starts a grab: on a floating
 /// window the left button moves it and the right resizes it; on a tiled one
-/// the left button drags it to a new place (`crate::tile_drag`). Any release
+/// the left button drags it to a new place (`crate::tile_drag`) and the right
+/// moves its edges (`crate::tile_resize`). Any release
 /// ends an active grab — and is swallowed with it, since the client never
 /// saw the press.
 pub(crate) unsafe extern "C" fn handle_grab_button(
@@ -187,7 +188,7 @@ pub(crate) unsafe extern "C" fn handle_grab_button(
         match server.grab {
             GrabMode::None => return false,
             GrabMode::TileMove => crate::tile_drag::finish(server, cx, cy),
-            GrabMode::Move | GrabMode::Resize => end_grab(server),
+            GrabMode::Move | GrabMode::Resize | GrabMode::TileResize => end_grab(server),
         }
         return true;
     }
@@ -207,7 +208,10 @@ pub(crate) unsafe extern "C" fn handle_grab_button(
         return false;
     }
     if !(*tl).floating {
-        return mode == GrabMode::Move && crate::tile_drag::start(server, tl);
+        return match mode {
+            GrabMode::Move => crate::tile_drag::start(server, tl),
+            _ => crate::tile_resize::start(server, tl, cx, cy),
+        };
     }
     end_grab(server);
     server.grab = mode;
@@ -236,6 +240,10 @@ pub(crate) unsafe extern "C" fn handle_grab_motion(
         GrabMode::None => false,
         GrabMode::TileMove => {
             crate::tile_drag::motion(server, cx, cy);
+            true
+        }
+        GrabMode::TileResize => {
+            crate::tile_resize::motion(server, cx, cy);
             true
         }
         GrabMode::Move => {

@@ -4,6 +4,7 @@
 //
 //   vptr m DX DY    relative motion
 //   vptr p | r      press | release the left button
+//   vptr P | R      press | release the right button
 //   vptr s MS       sleep MS milliseconds
 //
 // Steps run in order, one frame each: `vptr p s 150 m 100 0 s 80 r`. Keep a
@@ -27,6 +28,7 @@
 #include "vp.h"
 
 #define BTN_LEFT 0x110
+#define BTN_RIGHT 0x111
 
 static struct zwlr_virtual_pointer_manager_v1 *manager;
 
@@ -80,10 +82,12 @@ int main(int argc, char **argv) {
             i += 2;
             zwlr_virtual_pointer_v1_motion(pointer, now_msec(),
                     wl_fixed_from_double(dx), wl_fixed_from_double(dy));
-        } else if (strcmp(argv[i], "p") == 0 || strcmp(argv[i], "r") == 0) {
-            zwlr_virtual_pointer_v1_button(pointer, now_msec(), BTN_LEFT,
-                    argv[i][0] == 'p' ? WL_POINTER_BUTTON_STATE_PRESSED
-                                      : WL_POINTER_BUTTON_STATE_RELEASED);
+        } else if (strlen(argv[i]) == 1 && strchr("prPR", argv[i][0]) != NULL) {
+            char step = argv[i][0];
+            zwlr_virtual_pointer_v1_button(pointer, now_msec(),
+                    step == 'p' || step == 'r' ? BTN_LEFT : BTN_RIGHT,
+                    step == 'p' || step == 'P' ? WL_POINTER_BUTTON_STATE_PRESSED
+                                               : WL_POINTER_BUTTON_STATE_RELEASED);
         } else if (strcmp(argv[i], "s") == 0 && i + 1 < argc) {
             usleep((useconds_t)atoi(argv[++i]) * 1000);
             continue;

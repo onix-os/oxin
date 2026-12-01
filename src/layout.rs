@@ -341,6 +341,145 @@ pub(crate) fn tree_resize(tree: &mut Node, i: usize, dir: Direction, delta: f32)
     go(tree, i, dir, delta);
 }
 
+/// x, y, width, height in layout pixels.
+type Rect = (i32, i32, i32, i32);
+
+/// Where a split puts its divider — the far edge of its first child — in the
+/// `split_box` `tree_rects` lays it out in: an x for a vertical split, a y
+/// for a horizontal one.
+fn divider(split_box: Rect, vertical: bool, ratio: f32, gap: i32) -> i32 {
+    let (x, y, w, h) = split_box;
+    let (start, len) = if vertical { (x, w) } else { (y, h) };
+    start + ((((len - gap) as f32) * ratio) as i32).max(1)
+}
+
+/// The split whose divider is tiled-position `i`'s `side` edge — the edge it
+/// shares with a neighbour — as the child choices leading to it from the
+/// root (`true` = first), with the box it is laid out in over `area`. It is
+/// the deepest split of that axis with the leaf on the divider's near side:
+/// for the left edge, a vertical split holding the leaf in its second child;
+/// for the right edge, one holding it in its first. `None` when that edge is
+/// the screen's.
+fn edge_split(
+    tree: &Node,
+    i: usize,
+    side: Direction,
+    area: Rect,
+    gap: i32,
+) -> Option<(Vec<bool>, Rect)> {
+    let want_vertical = matches!(side, Direction::Left | Direction::Right);
+    let want_first = matches!(side, Direction::Right | Direction::Down);
+    let (x, y, w, h) = area;
+    let mut split_box = (x + gap, y + gap, (w - gap * 2).max(1), (h - gap * 2).max(1));
+    let (mut node, mut i) = (tree, i);
+    let mut path = Vec::new();
+    let mut found = None;
+    while let Node::Split {
+        vertical,
+        ratio,
+        first,
+        second,
+    } = node
+    {
+        let first_n = tree_leaf_count(first);
+        let in_first = i < first_n;
+        if *vertical == want_vertical && in_first == want_first {
+            found = Some((path.clone(), split_box));
+        }
+        // The child's box, exactly as tree_rects computes it.
+        let (bx, by, bw, bh) = split_box;
+        let cut = divider(split_box, *vertical, *ratio, gap);
+        split_box = match (*vertical, in_first) {
+            (true, true) => (bx, by, cut - bx, bh),
+            (true, false) => (cut + gap, by, (bx + bw - cut - gap).max(1), bh),
+            (false, true) => (bx, by, bw, cut - by),
+            (false, false) => (bx, cut + gap, bw, (by + bh - cut - gap).max(1)),
+        };
+        path.push(in_first);
+        if in_first {
+            node = first;
+        } else {
+            node = second;
+            i -= first_n;
+        }
+    }
+    // A leaf: only the right one if `i` was in range.
+    (i == 0).then_some(found).flatten()
+}
+
+fn node_at_mut<'a>(tree: &'a mut Node, path: &[bool]) -> Option<&'a mut Node> {
+    let mut node = tree;
+    for &first_child in path {
+        node = match node {
+            Node::Split { first, second, .. } => {
+                if first_child {
+                    first
+                } else {
+                    second
+                }
+            }
+            Node::Leaf => return None,
+        };
+    }
+    Some(node)
+}
+
+/// Where tiled-position `i`'s `side` edge is, when it is shared with a
+/// neighbour: an x for left/right, a y for top/bottom. `None` at the screen's
+/// edge, where there is nothing to move.
+pub(crate) fn edge_divider(
+    tree: &Node,
+    i: usize,
+    side: Direction,
+    area: Rect,
+    gap: i32,
+) -> Option<i32> {
+    let (path, split_box) = edge_split(tree, i, side, area, gap)?;
+    let mut node = tree;
+    for first_child in path {
+        let Node::Split { first, second, .. } = node else {
+            return None;
+        };
+        node = if first_child { first } else { second };
+    }
+    match node {
+        Node::Split {
+            vertical, ratio, ..
+        } => Some(divider(split_box, *vertical, *ratio, gap)),
+        Node::Leaf => None,
+    }
+}
+
+/// Move tiled-position `i`'s `side` edge to `to` (an x or a y): set the
+/// split it is the divider of to the ratio that puts it there, within the
+/// same bounds keyboard resizing keeps. Both windows on either side of that
+/// divider follow — the whole subtree on each side. True if the edge moved.
+pub(crate) fn move_edge(
+    tree: &mut Node,
+    i: usize,
+    side: Direction,
+    to: i32,
+    area: Rect,
+    gap: i32,
+) -> bool {
+    let Some((path, split_box)) = edge_split(tree, i, side, area, gap) else {
+        return false;
+    };
+    let Some(Node::Split {
+        vertical, ratio, ..
+    }) = node_at_mut(tree, &path)
+    else {
+        return false;
+    };
+    let (x, y, w, h) = split_box;
+    let (start, len) = if *vertical { (x, w) } else { (y, h) };
+    let before = divider(split_box, *vertical, *ratio, gap);
+    // Half a pixel in, so truncating the ratio back lands exactly on `to`.
+    let wanted = ((to - start) as f32 + 0.5) / ((len - gap).max(1) as f32);
+    *ratio = wanted.clamp(MIN_RATIO, MAX_RATIO);
+    divider(split_box, *vertical, *ratio, gap) != before
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,6 +681,108 @@ mod tests {
             vec![(0, 0, 500, 500), (500, 0, 500, 500)]
         );
         assert_eq!(tree_leaf_count(&tree_split_leaf(Node::Leaf, 3, true)), 1);
+    }
+
+    fn halves(vertical: bool) -> Node {
+        Node::Split {
+            vertical,
+            ratio: 0.5,
+            first: Box::new(Node::Leaf),
+            second: Box::new(Node::Leaf),
+        }
+    }
+
+    /// A | (B over C): the dwindle shape of three windows.
+    fn a_then_b_over_c() -> Node {
+        Node::Split {
+            vertical: true,
+            ratio: 0.5,
+            first: Box::new(Node::Leaf),
+            second: Box::new(halves(false)),
+        }
+    }
+
+    const AREA: (i32, i32, i32, i32) = (0, 0, 1000, 600);
+
+    // A | B: A has only a right edge to move, B only a left one, and the
+    // same divider is both. Neither has a top or bottom to move.
+    #[test]
+    fn side_by_side_windows_share_one_movable_edge() {
+        let tree = halves(true);
+        assert_eq!(edge_divider(&tree, 0, Direction::Right, AREA, 0), Some(500));
+        assert_eq!(edge_divider(&tree, 0, Direction::Left, AREA, 0), None);
+        assert_eq!(edge_divider(&tree, 1, Direction::Left, AREA, 0), Some(500));
+        for i in 0..2 {
+            assert_eq!(edge_divider(&tree, i, Direction::Up, AREA, 0), None);
+            assert_eq!(edge_divider(&tree, i, Direction::Down, AREA, 0), None);
+        }
+        // Dragging A's edge left makes A narrower and B wider.
+        let mut tree = tree;
+        assert!(move_edge(&mut tree, 0, Direction::Right, 300, AREA, 0));
+        assert_eq!(
+            tree_rects(&tree, 0, 0, 1000, 600, 0),
+            vec![(0, 0, 300, 600), (300, 0, 700, 600)]
+        );
+    }
+
+    // A | (B over C), grabbing B: left/right moves the A | (B, C) divider,
+    // so B and C widen together; up/down moves B's border with C.
+    #[test]
+    fn a_window_over_another_moves_both_with_its_column() {
+        let mut tree = a_then_b_over_c();
+        assert_eq!(edge_divider(&tree, 1, Direction::Left, AREA, 0), Some(500));
+        assert_eq!(edge_divider(&tree, 1, Direction::Down, AREA, 0), Some(300));
+        assert_eq!(edge_divider(&tree, 1, Direction::Up, AREA, 0), None);
+        assert_eq!(edge_divider(&tree, 2, Direction::Up, AREA, 0), Some(300));
+
+        move_edge(&mut tree, 1, Direction::Left, 400, AREA, 0); // B left: B and C widen
+        move_edge(&mut tree, 1, Direction::Down, 450, AREA, 0); // B down: B taller, C shorter
+        assert_eq!(
+            tree_rects(&tree, 0, 0, 1000, 600, 0),
+            vec![(0, 0, 400, 600), (400, 0, 600, 450), (400, 450, 600, 150)]
+        );
+    }
+
+    // A | B | C as A | (B | C): the middle window has an edge on each side,
+    // and each is its own divider.
+    #[test]
+    fn a_middle_window_has_a_divider_on_each_side() {
+        let mut tree = Node::Split {
+            vertical: true,
+            ratio: 0.5,
+            first: Box::new(Node::Leaf),
+            second: Box::new(halves(true)),
+        };
+        assert_eq!(edge_divider(&tree, 1, Direction::Left, AREA, 0), Some(500));
+        assert_eq!(edge_divider(&tree, 1, Direction::Right, AREA, 0), Some(750));
+        move_edge(&mut tree, 1, Direction::Right, 900, AREA, 0);
+        let rects = tree_rects(&tree, 0, 0, 1000, 600, 0);
+        assert_eq!(rects[0], (0, 0, 500, 600), "A must not move");
+        assert_eq!(rects[1].0 + rects[1].2, 900, "B's right edge follows");
+    }
+
+    // With gaps, the divider is the first window's far edge, and moving it
+    // lands it exactly where asked; it can't squeeze a side past the bounds
+    // keyboard resizing keeps.
+    #[test]
+    fn edges_land_exactly_and_stop_at_the_bounds() {
+        let gap = 10;
+        let mut tree = a_then_b_over_c();
+        let rects = tree_rects(&tree, 0, 0, 1000, 600, gap);
+        let a = rects[0];
+        assert_eq!(
+            edge_divider(&tree, 0, Direction::Right, AREA, gap),
+            Some(a.0 + a.2)
+        );
+        for to in [137, 333, 701] {
+            move_edge(&mut tree, 0, Direction::Right, to, AREA, gap);
+            let a = tree_rects(&tree, 0, 0, 1000, 600, gap)[0];
+            assert_eq!(a.0 + a.2, to);
+        }
+        move_edge(&mut tree, 0, Direction::Right, -500, AREA, gap);
+        assert_ratio(&tree, MIN_RATIO);
+        assert!(!move_edge(&mut tree, 0, Direction::Right, -400, AREA, gap));
+        assert!(!move_edge(&mut tree, 0, Direction::Left, 100, AREA, gap));
     }
 
     fn assert_ratio(node: &Node, expected: f32) {

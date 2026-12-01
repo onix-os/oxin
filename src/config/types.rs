@@ -310,6 +310,9 @@ pub struct Config {
     /// click to focus.
     pub focus_follows_mouse: bool,
     pub tile_drag: TileDrag,
+    /// Whether Mod+right-drag on a tiled window moves its edges with the
+    /// mouse (`oxin.tile_resize`). Off, the click reaches the app.
+    pub tile_resize: bool,
 }
 
 impl Default for Config {
@@ -339,6 +342,7 @@ impl Default for Config {
             virtual_keyboard_binds: false,
             focus_follows_mouse: false,
             tile_drag: TileDrag::default(),
+            tile_resize: true,
         }
     }
 }

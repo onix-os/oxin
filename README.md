@@ -224,7 +224,7 @@ main session. More detail and verification recipes are in
 | `Mod + F`           | Toggle fullscreen for the focused window |
 | `Mod + V`           | Toggle floating for the focused window |
 | `Mod + left-drag`   | Move a floating window; drag a tiled one beside another, into its place, or to another monitor |
-| `Mod + right-drag`  | Resize a floating window            |
+| `Mod + right-drag`  | Resize a floating window; move a tiled one's edges |
 | `Mod + 1…9`         | Switch to workspace 1–9             |
 | `Mod + Shift + 1…9` | Move focused window to workspace 1–9 |
 | `Ctrl + Alt + Escape` | Pass every key to the focused window, or take them back ([remote desktops](#remote-desktop)) |
@@ -256,6 +256,7 @@ oxin.border_color_focused   = { 0.35, 0.65, 1.0 }
 oxin.border_color_unfocused = { 0.25, 0.25, 0.25 }
 oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets focus
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
+oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
 
 -- Explicit position for a named output (connector name, as logged:
 -- "output <name> online..."). Unlisted outputs keep auto-placement.
@@ -573,6 +574,15 @@ was.
 trading of places, so the whole window splits toward its nearest offered edge.
 With no sides and no replace — or `oxin.tile_drag = false` — it is off, and
 `Mod + click` on a tiled window reaches the app.
+
+`Mod + right-drag` on a tiled window moves its edges with the mouse: left and
+right move the edge it shares with the window beside it, up and down the one it
+shares with the window above or below. Every window on either side of that edge
+follows — in `A | (B over C)`, dragging B left widens B and C together, and
+dragging it down grows B into C. Where a window has a neighbour on both sides,
+the edge nearer where you grabbed it moves; an edge that is the screen's stays
+put. `oxin.tile_resize = false` turns it off, and `Mod + right-click` on a tiled
+window then reaches the app.
 
 0xin also implements `wlr-output-power-management-unstable-v1`, so a client
 can request a real DPMS power-off/on per output — independent of, and

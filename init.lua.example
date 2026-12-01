@@ -43,6 +43,7 @@ oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true 
 -- oxin.tile_drag = { sides = { "left", "right" } }   -- side-by-side only
 -- oxin.tile_drag = { replace = false }               -- edges only, no trading places
 -- oxin.tile_drag = false                             -- off: Mod+click reaches the app
+oxin.tile_resize = true                 -- Mod+right-drag moves a tiled window's edges
 
 -- Touch: whether the bottom gesture target draws a visible pill.
 oxin.gesture_handle = "visible"         -- visible | hidden

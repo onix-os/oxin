@@ -125,7 +125,7 @@ driven and checked with no screen at all:
 - **Pointer:** `wlrctl pointer move DX DY` (relative; `move -5000 -5000` resets to
   the top-left). wlrctl can't hold a button. To press, drag and release, use
   `tools/vptr` (build line at the top of `tools/vptr.c`), for example
-  `vptr p s 150 m 100 0 s 80 r`. Keep a press, its drag and its release in **one**
+  `vptr p s 150 m 100 0 s 80 r` (`P`/`R` for the right button). Keep a press, its drag and its release in **one**
   vptr run. When the client exits, its device is destroyed and wlroots releases any
   held button.
 - **What to check:**
@@ -138,6 +138,9 @@ driven and checked with no screen at all:
 - **Gotchas:**
   - `wait` in a driver also waits for the foot windows it spawned, and so blocks
     until the timeout.
+  - Don't let two `wtype -M logo … -m logo` holds overlap. wlroots takes
+    modifiers from whichever keyboard spoke last, so the first wtype's late
+    release clears Super under the second one, and the Mod+click goes to the app.
   - A window that appears under a resting pointer has not been *entered*. A
     focus-follows-mouse test has to move the pointer into it.
 - For a fix, also run the scenario with the fix switched off and see it fail.
