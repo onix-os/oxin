@@ -1,0 +1,44 @@
+name: check
+
+# Formatting, lints and tests on every push to main and every pull request,
+# so drift is caught when it lands instead of found later (as the unformatted
+# build.rs and events.rs were).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # The flake's devshell is the one environment with wlroots 0.19 and the
+      # pinned toolchain (rustfmt and clippy included) together.
+      - uses: cachix/install-nix-action@v31
+      - name: Enter the devshell
+        run: nix develop -c true
+      # Swatinem/rust-cache asks `rustc` for its version outside the devshell,
+      # where there is none, so cache by hand.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'flake.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Formatting
+        run: nix develop -c cargo fmt --check
+      - name: Clippy
+        run: nix develop -c cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        run: nix develop -c cargo test
