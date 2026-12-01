@@ -113,7 +113,10 @@ fn main() {
         .arg(&image_copy_header)
         .status()
         .expect("failed to run wayland-scanner");
-    assert!(status.success(), "wayland-scanner failed on {image_copy_xml}");
+    assert!(
+        status.success(),
+        "wayland-scanner failed on {image_copy_xml}"
+    );
 
     // Include dirs shared by the shim build (cc) and bindgen (clang): the
     // library headers plus OUT_DIR for our generated protocol header.

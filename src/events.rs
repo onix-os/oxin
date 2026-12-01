@@ -88,7 +88,10 @@ pub(crate) fn emit(server: &mut Server, event: &str, data: &str) {
         return;
     }
     let line = format!("{event}>>{data}\n");
-    server
-        .event_subscribers
-        .retain_mut(|stream| stream.write(line.as_bytes()).map(|n| n == line.len()).unwrap_or(false));
+    server.event_subscribers.retain_mut(|stream| {
+        stream
+            .write(line.as_bytes())
+            .map(|n| n == line.len())
+            .unwrap_or(false)
+    });
 }
