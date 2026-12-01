@@ -25,23 +25,53 @@
 
 // --- pointer / cursor ------------------------------------------------------
 
-// Find the surface at layout coordinates (and its surface-local coords), via
-// the scene graph. Returns NULL over the bare background.
-struct wlr_surface *surface_at_coords(struct oxide_pointer *p,
-        double lx, double ly, double *sx, double *sy) {
+// The surface under the cursor, its surface-local coords, and the scene buffer
+// that draws it (whose position is the surface's origin on screen). NULL over
+// the bare background.
+static struct wlr_surface *scene_surface_at(struct oxide_pointer *p,
+        double lx, double ly, double *sx, double *sy,
+        struct wlr_scene_buffer **buffer) {
     struct wlr_scene_node *node = wlr_scene_node_at(&p->scene->tree.node,
             lx, ly, sx, sy);
     if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER) {
         return NULL;
     }
+    struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
     struct wlr_scene_surface *scene_surface =
-            wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
-    return scene_surface ? scene_surface->surface : NULL;
+            wlr_scene_surface_try_from_buffer(scene_buffer);
+    if (scene_surface == NULL) {
+        return NULL;
+    }
+    if (buffer != NULL) {
+        *buffer = scene_buffer;
+    }
+    return scene_surface->surface;
+}
+
+// Find the surface at layout coordinates (and its surface-local coords), via
+// the scene graph. Returns NULL over the bare background.
+struct wlr_surface *surface_at_coords(struct oxide_pointer *p,
+        double lx, double ly, double *sx, double *sy) {
+    return scene_surface_at(p, lx, ly, sx, sy, NULL);
 }
 
 static struct wlr_surface *surface_at(struct oxide_pointer *p,
         double *sx, double *sy) {
     return surface_at_coords(p, p->cursor->x, p->cursor->y, sx, sy);
+}
+
+// The implicit grab's surface stops being drawn: keep its last known origin.
+static void press_buffer_forget(struct oxide_pointer *p) {
+    if (p->press_buffer_destroy != NULL) {
+        oxide_listener_remove(p->press_buffer_destroy);
+    }
+    p->press_buffer_destroy = NULL;
+    p->press_buffer = NULL;
+}
+
+static void handle_press_buffer_destroy(void *userdata, void *data) {
+    (void)data;
+    press_buffer_forget(userdata);
 }
 
 // Keep both Wayland keyboard focus and Rust's focused-window bookkeeping in
@@ -149,6 +179,15 @@ static void process_motion(struct oxide_pointer *p, uint32_t time,
     struct wlr_seat_pointer_state *state = &p->seat->pointer_state;
     if (p->press_held && state->focused_surface != NULL
             && state->grab == state->default_grab) {
+        // The window may have moved since the press (a neighbour closed, a
+        // dialog opened): follow where its surface is drawn now. A hidden
+        // one keeps the last origin it was seen at.
+        int lx, ly;
+        if (p->press_buffer != NULL
+                && wlr_scene_node_coords(&p->press_buffer->node, &lx, &ly)) {
+            p->press_origin_x = lx;
+            p->press_origin_y = ly;
+        }
         wlr_seat_pointer_notify_motion(p->seat, time,
                 p->cursor->x - p->press_origin_x,
                 p->cursor->y - p->press_origin_y);
@@ -177,7 +216,9 @@ void handle_cursor_button(void *userdata, void *data) {
     if (e->state == WL_POINTER_BUTTON_STATE_PRESSED) {
         // Click-to-focus: give keyboard focus to the window under the cursor.
         double sx, sy;
-        struct wlr_surface *surface = surface_at(p, &sx, &sy);
+        struct wlr_scene_buffer *buffer = NULL;
+        struct wlr_surface *surface = scene_surface_at(p, p->cursor->x,
+                p->cursor->y, &sx, &sy, &buffer);
         struct wlr_keyboard *kb = wlr_seat_get_keyboard(p->seat);
         focus_surface(p, surface);
         struct wlr_surface *root =
@@ -211,6 +252,11 @@ void handle_cursor_button(void *userdata, void *data) {
                 p->press_held = true;
                 p->press_origin_x = p->cursor->x - sx;
                 p->press_origin_y = p->cursor->y - sy;
+                press_buffer_forget(p);
+                p->press_buffer = buffer;
+                p->press_buffer_destroy = signal_add(
+                        &buffer->node.events.destroy,
+                        handle_press_buffer_destroy, p);
             }
         }
     } else {
@@ -234,6 +280,7 @@ void handle_cursor_button(void *userdata, void *data) {
     if (e->state == WL_POINTER_BUTTON_STATE_RELEASED
             && p->seat->pointer_state.button_count == 0 && p->press_held) {
         p->press_held = false;
+        press_buffer_forget(p);
         pointer_update(p, e->time_msec, true);
     }
 }

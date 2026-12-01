@@ -48,6 +48,10 @@ struct oxide_pointer {
     // the press, as touch points keep theirs from touch-down.
     bool press_held;
     double press_origin_x, press_origin_y;
+    // The scene buffer drawing that surface, re-read on every motion so a
+    // window that moves mid-drag is followed; NULL once it is destroyed.
+    struct wlr_scene_buffer *press_buffer;
+    struct oxide_listener *press_buffer_destroy;
     // Rust pointer-grab hooks (Mod+drag move/resize of floating windows).
     // The button hook decides whether a press starts / a release ends a grab;
     // the motion hook applies an active grab. Either returning true means
