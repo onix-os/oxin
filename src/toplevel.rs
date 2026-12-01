@@ -33,6 +33,7 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
         floating: false,
         scratchpad: None,
         pass_keys: false,
+        committed_size: (0, 0),
         commit_listener: ptr::null_mut(),
         map_listener: ptr::null_mut(),
         unmap_listener: ptr::null_mut(),
@@ -482,6 +483,20 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     // created. Reapply on every commit so new buffers and subsurfaces inherit
     // the configured application opacity.
     apply_decorations(server, tl);
+
+    // The layout pass rechecked the pointer before clients redrew at their new
+    // size; a cursor near a tile edge could have hit the old one. Look again
+    // once this window really has. A Mod+drag owns the cursor until it ends.
+    let mut size = (0, 0);
+    if oxide_xdg_toplevel_window_box((*tl).xdg_toplevel, &mut size.0, &mut size.1)
+        && size != (*tl).committed_size
+    {
+        (*tl).committed_size = size;
+        if server.grab == GrabMode::None {
+            oxide_cursor_rebase(server.cursor);
+        }
+    }
+
     if !oxide_xdg_initial_commit((*tl).xdg_toplevel) {
         return;
     }

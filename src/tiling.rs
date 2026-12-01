@@ -400,6 +400,7 @@ pub(crate) mod tests {
             floating: false,
             scratchpad: None,
             pass_keys: false,
+            committed_size: (0, 0),
             commit_listener: ptr::null_mut(),
             map_listener: ptr::null_mut(),
             unmap_listener: ptr::null_mut(),

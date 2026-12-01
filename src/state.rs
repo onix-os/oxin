@@ -325,6 +325,10 @@ pub(crate) struct Toplevel {
     /// keys itself (no keyboard-shortcuts-inhibit request): while it has
     /// focus, every key goes to it except the `pass_keys` toggle.
     pub(crate) pass_keys: bool,
+    /// The window box size it last committed (`oxide_xdg_toplevel_window_box`).
+    /// A change means the window has actually redrawn at a new size, so what
+    /// is under a resting cursor may have changed since the layout pass.
+    pub(crate) committed_size: (i32, i32),
     // Listeners we registered; removed+freed on destroy so wlroots doesn't
     // assert on a non-empty destroy list.
     pub(crate) commit_listener: *mut ShimListener,

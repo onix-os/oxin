@@ -215,6 +215,11 @@ extern "C" {
         width: *mut i32,
         height: *mut i32,
     );
+    pub(crate) fn oxide_xdg_toplevel_window_box(
+        toplevel: *mut wlr::wlr_xdg_toplevel,
+        width: *mut i32,
+        height: *mut i32,
+    ) -> bool;
     pub(crate) fn oxide_listener_remove(listener: *mut ShimListener);
     pub(crate) fn oxide_xdg_add_map(
         toplevel: *mut wlr::wlr_xdg_toplevel,
