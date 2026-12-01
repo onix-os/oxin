@@ -223,7 +223,7 @@ main session. More detail and verification recipes are in
 | `Mod + Shift + H/J/K/L` | Move the focused window left/down/up/right |
 | `Mod + F`           | Toggle fullscreen for the focused window |
 | `Mod + V`           | Toggle floating for the focused window |
-| `Mod + left-drag`   | Move a floating window; drag a tiled one beside another, or to another monitor |
+| `Mod + left-drag`   | Move a floating window; drag a tiled one beside another, into its place, or to another monitor |
 | `Mod + right-drag`  | Resize a floating window            |
 | `Mod + 1…9`         | Switch to workspace 1–9             |
 | `Mod + Shift + 1…9` | Move focused window to workspace 1–9 |
@@ -255,7 +255,7 @@ oxin.border_width   = 0
 oxin.border_color_focused   = { 0.35, 0.65, 1.0 }
 oxin.border_color_unfocused = { 0.25, 0.25, 0.25 }
 oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets focus
-oxin.tile_drag = { sides = { "left", "right", "top", "bottom" } }  -- Mod+drag drop sides
+oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 
 -- Explicit position for a named output (connector name, as logged:
 -- "output <name> online..."). Unlisted outputs keep auto-placement.
@@ -559,16 +559,20 @@ press was. Bars, popups and an on-screen keyboard are never focused by hover,
 and hover never takes focus from a lock screen or a focused layer surface such
 as a launcher. Off by default: click to focus.
 
-`Mod + left-drag` on a tiled window picks it out of its place. Drop it on
-another window and that window splits, the dragged one taking the side the
-cursor is nearest: left, right, top or bottom. Drop it on an empty monitor and
-it fills that monitor. This works within a workspace and across monitors alike.
-While you drag, the window stays where it is and a translucent box in the
-focus-border colour shows exactly where it will land; letting go over a gap, or
-over the window itself, leaves everything as it was. `oxin.tile_drag` chooses
-the sides on offer, e.g. `{ sides = { "left", "right" } }` for side-by-side
-only; `oxin.tile_drag = false` turns it off, and `Mod + click` on a tiled window
-then reaches the app.
+`Mod + left-drag` on a tiled window picks it out of its place. Drop it near an
+edge of another window and that window splits, the dragged one taking that side:
+left, right, top or bottom. Drop it in another window's middle and the two trade
+places. Drop it on an empty monitor and it fills that monitor. This works within
+a workspace and across monitors alike. While you drag, the window stays where it
+is and a translucent box in the focus-border colour shows exactly where it will
+land; letting go over a gap, or over the window itself, leaves everything as it
+was.
+
+`oxin.tile_drag` chooses what is on offer: `sides` lists the edges, e.g.
+`{ "left", "right" }` for side-by-side only, and `replace = false` drops the
+trading of places, so the whole window splits toward its nearest offered edge.
+With no sides and no replace — or `oxin.tile_drag = false` — it is off, and
+`Mod + click` on a tiled window reaches the app.
 
 0xin also implements `wlr-output-power-management-unstable-v1`, so a client
 can request a real DPMS power-off/on per output — independent of, and

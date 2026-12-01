@@ -418,37 +418,58 @@ mod settings {
     }
 
     #[test]
-    fn tile_drag_offers_every_side_by_default_and_takes_a_subset_or_false() {
+    fn tile_drag_offers_every_side_and_replace_by_default_and_each_turns_off() {
         use Direction::*;
         let cfg = load("").expect("loads");
         assert_eq!(cfg.tile_drag.sides, vec![Left, Right, Up, Down]);
+        assert!(cfg.tile_drag.replace);
         assert!(cfg.tile_drag.enabled());
 
         // Any order in, one order out; it reads back as written.
         let cfg = load(
             r#"
-                assert(#oxin.tile_drag.sides == 4)
+                assert(#oxin.tile_drag.sides == 4 and oxin.tile_drag.replace)
                 oxin.tile_drag = { sides = { "right", "left" } }
                 assert(#oxin.tile_drag.sides == 2)
             "#,
         )
         .expect("loads");
         assert_eq!(cfg.tile_drag.sides, vec![Left, Right]);
+        assert!(cfg.tile_drag.replace, "a partial table keeps replace");
 
+        // Each half on its own; both off is off.
         let cfg = load("oxin.tile_drag = { sides = {} }").expect("loads");
-        assert!(!cfg.tile_drag.enabled(), "no sides is off");
+        assert!(
+            cfg.tile_drag.enabled() && cfg.tile_drag.sides.is_empty(),
+            "replace only"
+        );
+        let cfg = load("oxin.tile_drag = { replace = false }").expect("loads");
+        assert!(
+            !cfg.tile_drag.replace && cfg.tile_drag.sides.len() == 4,
+            "sides only"
+        );
+        let cfg = load("oxin.tile_drag = { sides = {}, replace = false }").expect("loads");
+        assert!(!cfg.tile_drag.enabled());
         let cfg = load("oxin.tile_drag = false").expect("loads");
         assert!(!cfg.tile_drag.enabled());
         let cfg = load("oxin.tile_drag = false\noxin.tile_drag = true").expect("loads");
-        assert_eq!(cfg.tile_drag.sides.len(), 4, "true is every side");
-        // A partial table keeps what it doesn't mention.
+        assert_eq!(
+            cfg.tile_drag,
+            crate::config::TileDrag::all(true),
+            "true is everything"
+        );
         let cfg = load("oxin.tile_drag = false\noxin.tile_drag = {}").expect("loads");
-        assert!(!cfg.tile_drag.enabled());
+        assert!(!cfg.tile_drag.enabled(), "an empty table changes nothing");
 
         let err = load(r#"oxin.tile_drag = { sides = { "up" } }"#).expect_err("not a side");
         assert!(err.contains("left, right, top or bottom"), "{err}");
-        let err = load("oxin.tile_drag = { swap = true }").expect_err("no swap any more");
-        assert!(err.contains("swap") && err.contains("sides"), "{err}");
+        let err = load("oxin.tile_drag = { replace = 1 }").expect_err("not a switch");
+        assert!(err.contains("true or false"), "{err}");
+        let err = load("oxin.tile_drag = { swap = true }").expect_err("unknown member");
+        assert!(
+            err.contains("swap") && err.contains("sides and replace"),
+            "{err}"
+        );
         let err = load("oxin.tile_drag = 1").expect_err("a number");
         assert!(err.contains("true or false"), "{err}");
     }

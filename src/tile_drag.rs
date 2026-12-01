@@ -1,13 +1,13 @@
-//! Mod+drag of a tiled window: pick it out of its workspace and drop it beside
-//! another window — that window splits, and the dragged one takes the side the
-//! cursor is nearest — or onto an empty monitor, which it then fills. Works
-//! within a workspace and across monitors alike. While the button is held the
-//! window stays where it is; a translucent box in the focus-border colour
-//! shows where it will land.
+//! Mod+drag of a tiled window: pick it out of its workspace and drop it near
+//! an edge of another window — that window splits, and the dragged one takes
+//! that side — in another window's middle, where the two trade places, or onto
+//! an empty monitor, which it then fills. Works within a workspace and across
+//! monitors alike. While the button is held the window stays where it is; a
+//! translucent box in the focus-border colour shows where it will land.
 
 use std::ptr;
 
-use crate::config::Direction;
+use crate::config::{Direction, TileDrag};
 use crate::ffi::{
     oxide_focus_toplevel, oxide_scene_add_rect, oxide_scene_rect_set_enabled,
     oxide_scene_rect_set_position, oxide_scene_rect_set_size,
@@ -24,11 +24,37 @@ type Rect = (i32, i32, i32, i32);
 /// How opaque the drop preview is.
 const PREVIEW_ALPHA: f32 = 0.3;
 
-/// The offered side of `rect` nearest `(x, y)`, measured as a fraction of the
-/// rect's width or height, so the whole window is a drop target and its
-/// diagonals divide it. Ties go to the side listed first (left/right before
+/// With replace on, how near an offered side — as a fraction of the window's
+/// width or height — a drop has to be to go beside the window; anywhere
+/// further in replaces it.
+const EDGE_BAND: f64 = 0.25;
+
+/// What a drop on a window does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Drop {
+    /// Split it, and take this side.
+    Beside(Direction),
+    /// Trade places with it.
+    Replace,
+}
+
+/// What dropping at `(x, y)` on the window filling `rect` does. Near an
+/// offered side: go beside it there. Further in: replace it, if that is on —
+/// otherwise the nearest offered side still, so the whole window is a target.
+/// `None` with nothing offered at all.
+pub(crate) fn drop_zone(rect: Rect, x: f64, y: f64, cfg: &TileDrag) -> Option<Drop> {
+    match nearest_side(rect, x, y, &cfg.sides) {
+        Some((side, distance)) if !cfg.replace || distance < EDGE_BAND => Some(Drop::Beside(side)),
+        _ if cfg.replace => Some(Drop::Replace),
+        _ => None,
+    }
+}
+
+/// The offered side of `rect` nearest `(x, y)` and how near, measured as a
+/// fraction of the rect's width or height, so the diagonals divide even a
+/// wide window. Ties go to the side listed first (left/right before
 /// top/bottom). `None` when no side is offered.
-pub(crate) fn drop_side(rect: Rect, x: f64, y: f64, sides: &[Direction]) -> Option<Direction> {
+fn nearest_side(rect: Rect, x: f64, y: f64, sides: &[Direction]) -> Option<(Direction, f64)> {
     let (rx, ry, rw, rh) = rect;
     let u = (x - f64::from(rx)) / f64::from(rw.max(1));
     let v = (y - f64::from(ry)) / f64::from(rh.max(1));
@@ -40,8 +66,8 @@ pub(crate) fn drop_side(rect: Rect, x: f64, y: f64, sides: &[Direction]) -> Opti
     };
     sides
         .iter()
-        .copied()
-        .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+        .map(|&side| (side, distance(side)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// The tile a window dropped beside leaf `target` on its `side` will get —
@@ -83,6 +109,8 @@ pub(crate) fn landing_rect(
 enum Target {
     /// Beside this tiled window, on this side of it.
     Beside(*mut Toplevel, Direction),
+    /// In this tiled window's place, which goes to the dragged one's.
+    Replace(*mut Toplevel),
     /// Onto this workspace, which has no tiled window to go beside.
     Empty(usize),
 }
@@ -139,7 +167,12 @@ unsafe fn target_at(
         if tl == dragged {
             return None;
         }
-        let side = drop_side(tile, x, y, &server.config.tile_drag.sides)?;
+        let side = match drop_zone(tile, x, y, &server.config.tile_drag)? {
+            // Trading places leaves the tree as it is: the dragged window
+            // gets exactly this tile.
+            Drop::Replace => return Some((Target::Replace(tl), tile)),
+            Drop::Beside(side) => side,
+        };
         let target = tiled.iter().position(|&w| w == tl)?;
         let dragged_here = tiled.iter().position(|&w| w == dragged);
         let landing = landing_rect(ws.tree.clone(), dragged_here, target, side, area, gap)?;
@@ -197,6 +230,12 @@ pub(crate) unsafe fn finish(server: &mut Server, x: f64, y: f64) {
     let Some(target) = target else {
         return;
     };
+    if let Target::Replace(other) = target {
+        trade_places(server, dragged, other);
+        refresh(server);
+        oxide_focus_toplevel(server.seat, (*dragged).xdg_toplevel);
+        return;
+    }
     if crate::workspaces::detach(server, dragged).is_none() {
         return;
     }
@@ -237,9 +276,44 @@ pub(crate) unsafe fn finish(server: &mut Server, x: f64, y: f64) {
             tree_track(ws, dragged);
             eprintln!("0xin: dropped window onto workspace {}", id + 1);
         }
+        Target::Replace(_) => unreachable!("handled above"),
     }
     refresh(server);
     oxide_focus_toplevel(server.seat, (*dragged).xdg_toplevel);
+}
+
+/// Tiled windows `a` and `b` swap their slots in their workspaces' window
+/// lists — the same workspace or two on different monitors. Both are tiled
+/// leaves, so every tree keeps its shape and each takes the other's tile.
+/// `a` (the dragged one) becomes its new workspace's focused window.
+unsafe fn trade_places(server: &mut Server, a: *mut Toplevel, b: *mut Toplevel) {
+    let (Some(wa), Some(wb)) = (workspace_of(server, a), workspace_of(server, b)) else {
+        return;
+    };
+    let index = |server: &Server, id: usize, tl| {
+        server.workspaces[id].windows.iter().position(|&w| w == tl)
+    };
+    let (Some(ia), Some(ib)) = (index(server, wa, a), index(server, wb, b)) else {
+        return;
+    };
+    if wa == wb {
+        server.workspaces[wa].windows.swap(ia, ib);
+    } else {
+        server.workspaces[wa].windows[ia] = b;
+        server.workspaces[wb].windows[ib] = a;
+        // Solo can't be on either (no drag starts or lands on a solo
+        // workspace), but never leave it naming a window that left.
+        for (id, gone) in [(wa, a), (wb, b)] {
+            if server.workspaces[id].solo == Some(gone) {
+                server.workspaces[id].solo = None;
+            }
+        }
+    }
+    server.workspaces[wb].focused = ib;
+    eprintln!(
+        "0xin: dropped window in place of another on workspace {}",
+        wb + 1
+    );
 }
 
 /// Destroy the preview box, if a drag has one. Part of `input::end_grab`.
@@ -253,10 +327,55 @@ pub(crate) unsafe fn drop_preview(server: &mut Server) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::TileDrag;
     use Direction::*;
 
     const ALL: [Direction; 4] = TileDrag::ALL_SIDES;
+
+    /// The side a drop goes to with replace off: the nearest offered one.
+    fn drop_side(rect: Rect, x: f64, y: f64, sides: &[Direction]) -> Option<Direction> {
+        let cfg = TileDrag {
+            sides: sides.to_vec(),
+            replace: false,
+        };
+        match drop_zone(rect, x, y, &cfg)? {
+            Drop::Beside(side) => Some(side),
+            Drop::Replace => panic!("replace is off"),
+        }
+    }
+
+    #[test]
+    fn the_middle_replaces_and_the_edges_go_beside() {
+        let r = (0, 0, 400, 400);
+        let cfg = TileDrag::all(true);
+        assert_eq!(drop_zone(r, 200.0, 200.0, &cfg), Some(Drop::Replace));
+        assert_eq!(drop_zone(r, 120.0, 250.0, &cfg), Some(Drop::Replace));
+        assert_eq!(drop_zone(r, 90.0, 200.0, &cfg), Some(Drop::Beside(Left)));
+        assert_eq!(drop_zone(r, 200.0, 390.0, &cfg), Some(Drop::Beside(Down)));
+    }
+
+    #[test]
+    fn replace_and_sides_switch_off_separately() {
+        let r = (0, 0, 400, 400);
+        // Replace only: the whole window replaces.
+        let replace_only = TileDrag {
+            sides: Vec::new(),
+            replace: true,
+        };
+        assert_eq!(drop_zone(r, 5.0, 200.0, &replace_only), Some(Drop::Replace));
+        // No top/bottom: a drop near the top, away from left and right,
+        // replaces instead.
+        let side_by_side = TileDrag {
+            sides: vec![Left, Right],
+            replace: true,
+        };
+        assert_eq!(drop_zone(r, 200.0, 5.0, &side_by_side), Some(Drop::Replace));
+        assert_eq!(
+            drop_zone(r, 30.0, 5.0, &side_by_side),
+            Some(Drop::Beside(Left))
+        );
+        // Nothing offered.
+        assert_eq!(drop_zone(r, 200.0, 200.0, &TileDrag::all(false)), None);
+    }
 
     #[test]
     fn the_nearest_edge_wins() {

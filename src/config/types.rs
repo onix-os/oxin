@@ -206,13 +206,15 @@ impl ScratchpadConfig {
     }
 }
 
-/// Mod+drag of a tiled window (`oxin.tile_drag`): dropped on another window,
-/// it splits that one and takes the side the cursor is nearest. `sides` are
-/// the sides offered (top = `Up`, bottom = `Down`); none turns dragging tiled
-/// windows off, and Mod+click reaches the app instead.
+/// Mod+drag of a tiled window (`oxin.tile_drag`). Dropped near one of another
+/// window's `sides` (top = `Up`, bottom = `Down`), it splits that window and
+/// takes that side; dropped in its middle with `replace`, the two trade
+/// places. With no sides and no replace, dragging tiled windows is off and
+/// Mod+click reaches the app instead.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TileDrag {
     pub sides: Vec<Direction>,
+    pub replace: bool,
 }
 
 impl TileDrag {
@@ -224,15 +226,25 @@ impl TileDrag {
     ];
 
     pub fn enabled(&self) -> bool {
-        !self.sides.is_empty()
+        self.replace || !self.sides.is_empty()
+    }
+
+    /// `oxin.tile_drag = true / false`: everything, or nothing.
+    pub fn all(on: bool) -> Self {
+        TileDrag {
+            sides: if on {
+                Self::ALL_SIDES.to_vec()
+            } else {
+                Vec::new()
+            },
+            replace: on,
+        }
     }
 }
 
 impl Default for TileDrag {
     fn default() -> Self {
-        TileDrag {
-            sides: Self::ALL_SIDES.to_vec(),
-        }
+        Self::all(true)
     }
 }
 

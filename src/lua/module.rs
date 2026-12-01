@@ -201,6 +201,7 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
     }
     let tile_drag = Table::new(&ctx);
     tile_drag.set(ctx, "sides", sides.into_value(ctx))?;
+    tile_drag.set(ctx, "replace", cfg.tile_drag.replace)?;
     oxin.set_raw(&ctx, "tile_drag".into_value(ctx), tile_drag.into_value(ctx))?;
     Ok(())
 }
@@ -334,22 +335,23 @@ fn apply<'gc>(
         "virtual_keyboard_binds" => cfg.virtual_keyboard_binds = want_boolean(name, value)?,
         "focus_follows_mouse" => cfg.focus_follows_mouse = want_boolean(name, value)?,
         "tile_drag" => {
-            cfg.tile_drag.sides = match value {
-                Value::Boolean(true) => TileDrag::ALL_SIDES.to_vec(),
-                Value::Boolean(false) => Vec::new(),
+            cfg.tile_drag = match value {
+                Value::Boolean(on) => TileDrag::all(on),
                 Value::Table(t) => {
-                    // A partial table is fine, as for oxin.keyboard; `sides` is
-                    // its only member today.
-                    let mut sides = cfg.tile_drag.sides.clone();
+                    // A partial table is fine, as for oxin.keyboard.
+                    let mut tile_drag = cfg.tile_drag.clone();
                     for (k, v) in t.iter(ctx) {
                         match k {
                             Value::String(s) if s.as_bytes() == b"sides" => {
-                                sides = want_sides(ctx, v)?;
+                                tile_drag.sides = want_sides(ctx, v)?;
+                            }
+                            Value::String(s) if s.as_bytes() == b"replace" => {
+                                tile_drag.replace = want_boolean("tile_drag.replace", v)?;
                             }
                             other => {
                                 return Err(format!(
-                                    "oxin.tile_drag has no {}; it takes sides, e.g. \
-                                     {{ sides = {{ \"left\", \"right\" }} }}",
+                                    "oxin.tile_drag has no {}; it takes sides and replace, \
+                                     e.g. {{ sides = {{ \"left\", \"right\" }}, replace = true }}",
                                     match other {
                                         Value::String(s) => {
                                             format!("{:?}", String::from_utf8_lossy(s.as_bytes()))
@@ -360,7 +362,7 @@ fn apply<'gc>(
                             }
                         }
                     }
-                    sides
+                    tile_drag
                 }
                 other => {
                     return Err(format!(

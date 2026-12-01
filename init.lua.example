@@ -37,9 +37,11 @@ oxin.border_color_focused = { 0.35, 0.65, 1.0 }    -- window with keyboard focus
 oxin.border_color_unfocused = { 0.25, 0.25, 0.25 } -- every other window
 oxin.float_size = { 60, 60 }            -- default float size, % of usable area
 oxin.focus_follows_mouse = false        -- true: the window the pointer enters gets focus
--- Mod+drag a tiled window onto another to put it on that side of it.
-oxin.tile_drag = { sides = { "left", "right", "top", "bottom" } }
+-- Mod+drag a tiled window near another's edge to put it on that side, or into
+-- its middle to trade places with it.
+oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }
 -- oxin.tile_drag = { sides = { "left", "right" } }   -- side-by-side only
+-- oxin.tile_drag = { replace = false }               -- edges only, no trading places
 -- oxin.tile_drag = false                             -- off: Mod+click reaches the app
 
 -- Touch: whether the bottom gesture target draws a visible pill.
