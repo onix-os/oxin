@@ -457,6 +457,11 @@ void oxide_cursor_set_keyboard_height(struct wlr_cursor *cursor, int height);
 // Move the cursor to layout coordinates (x, y) and update pointer focus as a
 // motion would. Moving the cursor is how focus moves to another output.
 void oxide_cursor_warp(struct wlr_cursor *cursor, double x, double y);
+// Re-hit-test after the layout changed under a resting cursor (windows opened,
+// closed, moved, a workspace switched): pointer focus and the cursor image
+// follow what is under it now, keyboard focus stays put. Calls back into
+// neither the grab nor the focus hook.
+void oxide_cursor_rebase(struct wlr_cursor *cursor);
 // Focus follows mouse: when on, the window the pointer enters gets keyboard
 // focus as if clicked. Warps, held buttons and grabs never move focus.
 void oxide_cursor_set_focus_follows_mouse(struct wlr_cursor *cursor, bool on);

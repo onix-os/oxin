@@ -105,19 +105,18 @@ static void maybe_hover_focus(struct oxide_pointer *p,
     focus_surface(p, root);
 }
 
-// `may_focus` is false for a compositor warp: it puts the cursor in the middle
-// of an output to move focus there, and must not then hand focus to whatever
-// window happens to be under that point.
-static void process_motion(struct oxide_pointer *p, uint32_t time,
+static uint32_t now_msec(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
+
+// Point the seat's pointer at whatever is under the cursor now. `may_focus` is
+// false when the cursor did not move by the user's hand — a compositor warp,
+// or the layout changing under a resting cursor: what is under it then was
+// not entered, and must not take focus from the window the keyboard picked.
+static void pointer_update(struct oxide_pointer *p, uint32_t time,
         bool may_focus) {
-    // An active grab owns the cursor: the grabbed window follows it and no
-    // client sees enter/motion until the grab ends.
-    if (p->grab_motion_callback != NULL
-            && p->grab_motion_callback(p->grab_userdata, p->cursor->x,
-                    p->cursor->y)) {
-        wlr_cursor_set_xcursor(p->cursor, p->cursor_mgr, "grabbing");
-        return;
-    }
     double sx, sy;
     struct wlr_surface *surface = surface_at(p, &sx, &sy);
     if (surface == NULL) {
@@ -132,6 +131,19 @@ static void process_motion(struct oxide_pointer *p, uint32_t time,
         wlr_seat_pointer_notify_enter(p->seat, surface, sx, sy);
         wlr_seat_pointer_notify_motion(p->seat, time, sx, sy);
     }
+}
+
+static void process_motion(struct oxide_pointer *p, uint32_t time,
+        bool may_focus) {
+    // An active grab owns the cursor: the grabbed window follows it and no
+    // client sees enter/motion until the grab ends.
+    if (p->grab_motion_callback != NULL
+            && p->grab_motion_callback(p->grab_userdata, p->cursor->x,
+                    p->cursor->y)) {
+        wlr_cursor_set_xcursor(p->cursor, p->cursor_mgr, "grabbing");
+        return;
+    }
+    pointer_update(p, time, may_focus);
 }
 
 void handle_cursor_motion(void *userdata, void *data) {
@@ -340,10 +352,16 @@ void oxide_cursor_warp(struct wlr_cursor *cursor, double x, double y) {
     wlr_cursor_warp(cursor, NULL, x, y);
     // A warp is not a motion event, so nothing would update which surface
     // has pointer focus until the pointer next moved. Process it as one.
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    process_motion(p, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000),
-            false);
+    process_motion(p, now_msec(), false);
+}
+
+void oxide_cursor_rebase(struct wlr_cursor *cursor) {
+    struct oxide_pointer *p = cursor->data;
+    // A held button stays with the window it was pressed in.
+    if (p->seat->pointer_state.button_count > 0) {
+        return;
+    }
+    pointer_update(p, now_msec(), false);
 }
 
 void oxide_cursor_set_focus_follows_mouse(struct wlr_cursor *cursor, bool on) {

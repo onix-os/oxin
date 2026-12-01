@@ -321,6 +321,7 @@ extern "C" {
     pub(crate) fn oxide_cursor_set_keyboard_height(cursor: *mut wlr::wlr_cursor, height: i32);
     pub(crate) fn oxide_cursor_warp(cursor: *mut wlr::wlr_cursor, x: f64, y: f64);
     pub(crate) fn oxide_cursor_set_focus_follows_mouse(cursor: *mut wlr::wlr_cursor, on: bool);
+    pub(crate) fn oxide_cursor_rebase(cursor: *mut wlr::wlr_cursor);
     pub(crate) fn oxide_cursor_set_locked(cursor: *mut wlr::wlr_cursor, locked: bool);
     pub(crate) fn oxide_session_lock_manager_create(display: *mut wlr::wl_display) -> *mut c_void;
     pub(crate) fn oxide_session_lock_manager_add_new_lock(

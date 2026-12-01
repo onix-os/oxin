@@ -94,6 +94,14 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
             place(tl, x, y, w, h);
         }
     }
+
+    // Windows moved under a cursor that did not: point the pointer at what is
+    // under it now, so scrolls reach a visible window and — with
+    // focus_follows_mouse — the next nudge is not mistaken for entering it.
+    // A Mod+drag owns the cursor until it ends.
+    if server.grab == GrabMode::None {
+        oxide_cursor_rebase(server.cursor);
+    }
 }
 
 /// The window's own rect within a tile: the border takes `border_width` on
