@@ -23,8 +23,13 @@ pub(crate) const MAX_WORKSPACE: usize = i32::MAX as usize;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum GrabMode {
     None,
+    /// Mod+left-drag of a floating window: it follows the cursor.
     Move,
+    /// Mod+right-drag of a floating window: its size follows the cursor.
     Resize,
+    /// Mod+left-drag of a tiled window: it stays put while a preview shows
+    /// where it would be dropped (`crate::tile_drag`).
+    TileMove,
 }
 
 /// How many frames to force-repaint after an output comes up or the VT resumes.
@@ -124,6 +129,9 @@ pub(crate) struct Server {
     pub(crate) grab_y: i32,
     pub(crate) grab_w: i32,
     pub(crate) grab_h: i32,
+    /// The translucent box showing where a tile drag would drop (opaque —
+    /// a `wlr_scene_rect`); null when no tile drag is under way.
+    pub(crate) drag_preview: *mut c_void,
     /// The window drawn with the focused border color: the one holding
     /// keyboard focus, tracked from the seat's own focus-change signal
     /// (`toplevel::handle_keyboard_focus_change`), so every route focus can

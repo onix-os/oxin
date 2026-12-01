@@ -206,6 +206,36 @@ impl ScratchpadConfig {
     }
 }
 
+/// Mod+drag of a tiled window (`oxin.tile_drag`): dropped on another window,
+/// it splits that one and takes the side the cursor is nearest. `sides` are
+/// the sides offered (top = `Up`, bottom = `Down`); none turns dragging tiled
+/// windows off, and Mod+click reaches the app instead.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TileDrag {
+    pub sides: Vec<Direction>,
+}
+
+impl TileDrag {
+    pub const ALL_SIDES: [Direction; 4] = [
+        Direction::Left,
+        Direction::Right,
+        Direction::Up,
+        Direction::Down,
+    ];
+
+    pub fn enabled(&self) -> bool {
+        !self.sides.is_empty()
+    }
+}
+
+impl Default for TileDrag {
+    fn default() -> Self {
+        TileDrag {
+            sides: Self::ALL_SIDES.to_vec(),
+        }
+    }
+}
+
 /// Parsed compositor configuration.
 #[derive(Debug, PartialEq)]
 pub struct Config {
@@ -267,6 +297,7 @@ pub struct Config {
     /// keyboard navigation is not undone by the mouse moving. Off by default:
     /// click to focus.
     pub focus_follows_mouse: bool,
+    pub tile_drag: TileDrag,
 }
 
 impl Default for Config {
@@ -295,6 +326,7 @@ impl Default for Config {
             shortcuts_inhibit: true,
             virtual_keyboard_binds: false,
             focus_follows_mouse: false,
+            tile_drag: TileDrag::default(),
         }
     }
 }

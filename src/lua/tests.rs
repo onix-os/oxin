@@ -328,7 +328,7 @@ fn a_module_parked_in_package_loaded_is_returned_by_require() {
 mod settings {
     use std::path::Path;
 
-    use crate::config::{Config, MOD_ALT};
+    use crate::config::{Config, Direction, MOD_ALT};
     use crate::lua::{config, vm};
 
     fn load(source: &str) -> Result<Config, String> {
@@ -415,6 +415,42 @@ mod settings {
         let err = load("local a = 1\nlocal b = 2\noxin.gpa = 4\n").expect_err("a typo");
         assert!(err.contains("init.lua"), "{err}");
         assert!(err.contains(":3"), "should point at line 3: {err}");
+    }
+
+    #[test]
+    fn tile_drag_offers_every_side_by_default_and_takes_a_subset_or_false() {
+        use Direction::*;
+        let cfg = load("").expect("loads");
+        assert_eq!(cfg.tile_drag.sides, vec![Left, Right, Up, Down]);
+        assert!(cfg.tile_drag.enabled());
+
+        // Any order in, one order out; it reads back as written.
+        let cfg = load(
+            r#"
+                assert(#oxin.tile_drag.sides == 4)
+                oxin.tile_drag = { sides = { "right", "left" } }
+                assert(#oxin.tile_drag.sides == 2)
+            "#,
+        )
+        .expect("loads");
+        assert_eq!(cfg.tile_drag.sides, vec![Left, Right]);
+
+        let cfg = load("oxin.tile_drag = { sides = {} }").expect("loads");
+        assert!(!cfg.tile_drag.enabled(), "no sides is off");
+        let cfg = load("oxin.tile_drag = false").expect("loads");
+        assert!(!cfg.tile_drag.enabled());
+        let cfg = load("oxin.tile_drag = false\noxin.tile_drag = true").expect("loads");
+        assert_eq!(cfg.tile_drag.sides.len(), 4, "true is every side");
+        // A partial table keeps what it doesn't mention.
+        let cfg = load("oxin.tile_drag = false\noxin.tile_drag = {}").expect("loads");
+        assert!(!cfg.tile_drag.enabled());
+
+        let err = load(r#"oxin.tile_drag = { sides = { "up" } }"#).expect_err("not a side");
+        assert!(err.contains("left, right, top or bottom"), "{err}");
+        let err = load("oxin.tile_drag = { swap = true }").expect_err("no swap any more");
+        assert!(err.contains("swap") && err.contains("sides"), "{err}");
+        let err = load("oxin.tile_drag = 1").expect_err("a number");
+        assert!(err.contains("true or false"), "{err}");
     }
 
     #[test]

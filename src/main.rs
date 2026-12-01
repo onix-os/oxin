@@ -34,6 +34,7 @@ mod reload;
 mod scratchpad;
 mod session_lock;
 mod state;
+mod tile_drag;
 mod tiling;
 mod toplevel;
 mod wallpaper;
@@ -251,6 +252,7 @@ fn main() {
             scratchpad_spawning: Vec::new(),
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
+            drag_preview: std::ptr::null_mut(),
         };
         // The VM and its registry are `main` locals, not `Server` fields:
         // `Server`'s address is handed to the C shim and every callback

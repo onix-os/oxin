@@ -19,7 +19,7 @@
 use luna::{Callback, CallbackReturn, Context, Error, Execution, IntoValue, Table, Value};
 
 use crate::config::names::{mod_name, parse_mods};
-use crate::config::{Config, MOD_LOGO};
+use crate::config::{Config, Direction, TileDrag, MOD_LOGO};
 
 use super::host::with_setting_target;
 
@@ -38,6 +38,7 @@ const SETTINGS: &[&str] = &[
     "border_color_unfocused",
     "float_size",
     "focus_follows_mouse",
+    "tile_drag",
     "gesture_handle",
     "keyboard",
     "shortcuts_inhibit",
@@ -194,6 +195,13 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
     ] {
         oxin.set_raw(&ctx, name.into_value(ctx), on.into_value(ctx))?;
     }
+    let sides = Table::new(&ctx);
+    for (i, &side) in cfg.tile_drag.sides.iter().enumerate() {
+        sides.set(ctx, i as i64 + 1, side_name(side))?;
+    }
+    let tile_drag = Table::new(&ctx);
+    tile_drag.set(ctx, "sides", sides.into_value(ctx))?;
+    oxin.set_raw(&ctx, "tile_drag".into_value(ctx), tile_drag.into_value(ctx))?;
     Ok(())
 }
 
@@ -325,6 +333,43 @@ fn apply<'gc>(
         "shortcuts_inhibit" => cfg.shortcuts_inhibit = want_boolean(name, value)?,
         "virtual_keyboard_binds" => cfg.virtual_keyboard_binds = want_boolean(name, value)?,
         "focus_follows_mouse" => cfg.focus_follows_mouse = want_boolean(name, value)?,
+        "tile_drag" => {
+            cfg.tile_drag.sides = match value {
+                Value::Boolean(true) => TileDrag::ALL_SIDES.to_vec(),
+                Value::Boolean(false) => Vec::new(),
+                Value::Table(t) => {
+                    // A partial table is fine, as for oxin.keyboard; `sides` is
+                    // its only member today.
+                    let mut sides = cfg.tile_drag.sides.clone();
+                    for (k, v) in t.iter(ctx) {
+                        match k {
+                            Value::String(s) if s.as_bytes() == b"sides" => {
+                                sides = want_sides(ctx, v)?;
+                            }
+                            other => {
+                                return Err(format!(
+                                    "oxin.tile_drag has no {}; it takes sides, e.g. \
+                                     {{ sides = {{ \"left\", \"right\" }} }}",
+                                    match other {
+                                        Value::String(s) => {
+                                            format!("{:?}", String::from_utf8_lossy(s.as_bytes()))
+                                        }
+                                        other => other.type_name().to_string(),
+                                    }
+                                ))
+                            }
+                        }
+                    }
+                    sides
+                }
+                other => {
+                    return Err(format!(
+                        "oxin.tile_drag: expected a table, true or false, got {}",
+                        other.type_name()
+                    ))
+                }
+            };
+        }
         "keys" | "hold" | "gestures" | "monitors" | "scratchpads" | "action" | "on" | "spawn"
         | "workspace" | "workspaces" => {
             return Err(format!(
@@ -440,6 +485,40 @@ fn want_boolean(name: &str, value: Value<'_>) -> Result<bool, String> {
             "oxin.{name}: expected true or false, got {}",
             other.type_name()
         )),
+    }
+}
+
+/// `oxin.tile_drag.sides`: a list of side names, kept in one fixed order so
+/// the same sides always compare (and read back) the same.
+fn want_sides<'gc>(ctx: Context<'gc>, value: Value<'gc>) -> Result<Vec<Direction>, String> {
+    let t = want_table("tile_drag.sides", value)?;
+    let mut wanted = Vec::new();
+    for (_, v) in t.iter(ctx) {
+        let side = match want_string("tile_drag.sides", v)?.as_str() {
+            "left" => Direction::Left,
+            "right" => Direction::Right,
+            "top" => Direction::Up,
+            "bottom" => Direction::Down,
+            other => {
+                return Err(format!(
+                    "oxin.tile_drag.sides: {other:?} is not a side; use left, right, top or bottom"
+                ))
+            }
+        };
+        wanted.push(side);
+    }
+    Ok(TileDrag::ALL_SIDES
+        .into_iter()
+        .filter(|side| wanted.contains(side))
+        .collect())
+}
+
+fn side_name(side: Direction) -> &'static str {
+    match side {
+        Direction::Left => "left",
+        Direction::Right => "right",
+        Direction::Up => "top",
+        Direction::Down => "bottom",
     }
 }
 

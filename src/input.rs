@@ -154,10 +154,21 @@ pub(crate) unsafe extern "C" fn handle_double_tap(userdata: *mut c_void, data: *
     }
 }
 
+/// End any pointer grab, and remove a tile drag's preview with it. Also for
+/// whatever cuts a grab short: its window closing or hiding, the screen
+/// locking.
+pub(crate) unsafe fn end_grab(server: &mut Server) {
+    server.grab = GrabMode::None;
+    server.grab_tl = ptr::null_mut();
+    crate::tile_drag::drop_preview(server);
+}
+
 /// Called by the shim for every pointer button. Returning true consumes the
-/// event. A press with the primary modifier held on a floating window starts
-/// a grab (left button moves, right resizes); any release ends an active
-/// grab — and is swallowed with it, since the client never saw the press.
+/// event. A press with the primary modifier held starts a grab: on a floating
+/// window the left button moves it and the right resizes it; on a tiled one
+/// the left button drags it to a new place (`crate::tile_drag`). Any release
+/// ends an active grab — and is swallowed with it, since the client never
+/// saw the press.
 pub(crate) unsafe extern "C" fn handle_grab_button(
     userdata: *mut c_void,
     root_surface: *mut c_void,
@@ -173,11 +184,11 @@ pub(crate) unsafe extern "C" fn handle_grab_button(
     }
 
     if !pressed {
-        if server.grab == GrabMode::None {
-            return false;
+        match server.grab {
+            GrabMode::None => return false,
+            GrabMode::TileMove => crate::tile_drag::finish(server, cx, cy),
+            GrabMode::Move | GrabMode::Resize => end_grab(server),
         }
-        server.grab = GrabMode::None;
-        server.grab_tl = ptr::null_mut();
         return true;
     }
 
@@ -192,9 +203,13 @@ pub(crate) unsafe extern "C" fn handle_grab_button(
     let Some(tl) = toplevel_from_surface(server, root_surface) else {
         return false;
     };
-    if !(*tl).floating || (*tl).fullscreen {
+    if (*tl).fullscreen {
         return false;
     }
+    if !(*tl).floating {
+        return mode == GrabMode::Move && crate::tile_drag::start(server, tl);
+    }
+    end_grab(server);
     server.grab = mode;
     server.grab_tl = tl;
     (server.grab_cx, server.grab_cy) = (cx, cy);
@@ -219,6 +234,10 @@ pub(crate) unsafe extern "C" fn handle_grab_motion(
     let (dx, dy) = ((cx - server.grab_cx) as i32, (cy - server.grab_cy) as i32);
     match server.grab {
         GrabMode::None => false,
+        GrabMode::TileMove => {
+            crate::tile_drag::motion(server, cx, cy);
+            true
+        }
         GrabMode::Move => {
             let (x, y) = clamp_floating(server, tl, server.grab_x + dx, server.grab_y + dy);
             oxide_scene_tree_set_position((*tl).scene_tree, x, y);

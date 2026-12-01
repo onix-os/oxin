@@ -26,7 +26,7 @@ use crate::ffi::{
     oxide_xdg_toplevel_app_id, oxide_xdg_toplevel_parent,
 };
 use crate::keybindings::focus_index;
-use crate::state::{GrabMode, Server, Toplevel};
+use crate::state::{Server, Toplevel};
 use crate::tiling::{active_output, active_workspace, refresh};
 use crate::toplevel::{place_floating_at, set_floating, set_fullscreen};
 use crate::workspaces::{detach, focus_windows_of};
@@ -185,8 +185,7 @@ unsafe fn attach_here(server: &mut Server, tl: *mut Toplevel, spec: &ScratchpadC
 
 unsafe fn hide(server: &mut Server, tl: *mut Toplevel) {
     if server.grab_tl == tl {
-        server.grab = GrabMode::None;
-        server.grab_tl = std::ptr::null_mut();
+        crate::input::end_grab(server);
     }
     make_plain_floating(server, tl);
     detach(server, tl);

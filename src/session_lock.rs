@@ -78,6 +78,9 @@ unsafe extern "C" fn handle_new_lock(userdata: *mut c_void, data: *mut c_void) {
 
     server.active_lock = lock;
     server.locked = true;
+    // A drag in progress would never see its release: grab handling stops
+    // while locked.
+    crate::input::end_grab(server);
     force_portrait(server);
     cover_all_outputs(server);
     oxide_seat_clear_keyboard_focus(server.seat);

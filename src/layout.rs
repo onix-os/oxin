@@ -246,6 +246,46 @@ pub(crate) fn tree_remove(tree: Option<Node>, i: usize) -> Option<Node> {
     }
 }
 
+/// Split tiled-position `i`'s leaf in two along `vertical`, making room for a
+/// window dropped beside it (a Mod+drag of a tiled window). Both halves are
+/// leaves, so which one the dropped window takes — left/top as position `i`,
+/// right/bottom as `i + 1` — is only where the caller puts it in the window
+/// list. The new split starts at 0.5, every other split keeps its ratio. An
+/// `i` past the last leaf leaves the tree as it is.
+pub(crate) fn tree_split_leaf(tree: Node, i: usize, vertical: bool) -> Node {
+    match tree {
+        Node::Leaf if i == 0 => Node::Split {
+            vertical,
+            ratio: 0.5,
+            first: Box::new(Node::Leaf),
+            second: Box::new(Node::Leaf),
+        },
+        Node::Leaf => Node::Leaf,
+        Node::Split {
+            vertical: v,
+            ratio,
+            first,
+            second,
+        } => {
+            let first_n = tree_leaf_count(&first);
+            let (first, second) = if i < first_n {
+                (Box::new(tree_split_leaf(*first, i, vertical)), second)
+            } else {
+                (
+                    first,
+                    Box::new(tree_split_leaf(*second, i - first_n, vertical)),
+                )
+            };
+            Node::Split {
+                vertical: v,
+                ratio,
+                first,
+                second,
+            }
+        }
+    }
+}
+
 /// Ratio bounds a resize can't push past — keeps either side of a split from
 /// collapsing away under repeated presses.
 const MIN_RATIO: f32 = 0.1;
@@ -462,6 +502,46 @@ mod tests {
             }
             Node::Leaf => panic!("expected a split"),
         }
+    }
+
+    // A|[B|C] with B|C at 0.7. Splitting C (leaf 2) top/bottom gives it half
+    // of its own old rect and the dropped window the other half; A's and
+    // B's rects, and the 0.7, stay exactly as they were.
+    #[test]
+    fn tree_split_leaf_halves_only_that_leaf() {
+        let tree = Node::Split {
+            vertical: true,
+            ratio: 0.5,
+            first: Box::new(Node::Leaf),
+            second: Box::new(Node::Split {
+                vertical: true,
+                ratio: 0.7,
+                first: Box::new(Node::Leaf),
+                second: Box::new(Node::Leaf),
+            }),
+        };
+        let before = tree_rects(&tree, 0, 0, 1000, 800, 0);
+        let split = tree_split_leaf(tree, 2, false);
+        assert_eq!(tree_leaf_count(&split), 4);
+        let after = tree_rects(&split, 0, 0, 1000, 800, 0);
+        assert_eq!(after[..2], before[..2], "A and B must not move");
+        let (x, y, w, h) = before[2];
+        assert_eq!(after[2], (x, y, w, h / 2), "top half: C or the dropped one");
+        assert_eq!(after[3], (x, y + h / 2, w, h / 2), "bottom half");
+        match &split {
+            Node::Split { second, .. } => assert_ratio(second, 0.7),
+            Node::Leaf => panic!("expected a split"),
+        }
+    }
+
+    #[test]
+    fn tree_split_leaf_of_a_lone_window_and_out_of_range() {
+        let split = tree_split_leaf(Node::Leaf, 0, true);
+        assert_eq!(
+            tree_rects(&split, 0, 0, 1000, 500, 0),
+            vec![(0, 0, 500, 500), (500, 0, 500, 500)]
+        );
+        assert_eq!(tree_leaf_count(&tree_split_leaf(Node::Leaf, 3, true)), 1);
     }
 
     fn assert_ratio(node: &Node, expected: f32) {

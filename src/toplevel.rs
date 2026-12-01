@@ -713,8 +713,7 @@ unsafe fn remove_window(server: &mut Server, tl: *mut Toplevel) {
     // If it's the window being dragged, the grab dies with it — otherwise
     // the next motion event dereferences a freed Toplevel.
     if server.grab_tl == tl {
-        server.grab = GrabMode::None;
-        server.grab_tl = ptr::null_mut();
+        crate::input::end_grab(server);
     }
     crate::workspaces::detach(server, tl);
     // A hidden scratchpad is on no workspace; it can still go away.
