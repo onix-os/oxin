@@ -280,10 +280,10 @@ fn main() {
         );
         oxide_backend_add_new_output(backend, handle_new_output, server_ptr);
         oxide_backend_add_new_input(backend, handle_new_input, server_ptr);
-        // Keep Rust's focused-window bookkeeping in sync with click-to-focus.
+        // Keep Rust's focused-window bookkeeping in sync with focus the
+        // pointer moves: clicks, taps, and (oxin.focus_follows_mouse) the
+        // window the pointer enters all go through this one callback.
         oxide_cursor_set_focus_callback(cursor, handle_click_focus, server_ptr);
-        // ...and, with oxin.focus_follows_mouse, with the window the pointer
-        // enters, which goes through that same callback.
         oxide_cursor_set_focus_follows_mouse(cursor, server.config.focus_follows_mouse);
         // Border colors follow keyboard focus, whichever way it moves. Never
         // removed: the seat lives as long as the process (wl_display_destroy

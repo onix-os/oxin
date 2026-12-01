@@ -35,8 +35,9 @@ struct oxide_pointer {
     struct wlr_xcursor_manager *cursor_mgr;
     struct wlr_scene *scene;
     struct wlr_seat *seat;
-    // Rust click-focus hook: called with the clicked root wlr_surface so the
-    // Rust side can keep its own focus bookkeeping in sync with the seat.
+    // Rust focus hook: called with the root wlr_surface a click, tap or hover
+    // (focus_follows_mouse) focused, so the Rust side can keep its own focus
+    // bookkeeping in sync with the seat.
     oxide_callback focus_callback;
     void *focus_userdata;
     // oxin.focus_follows_mouse: entering a window focuses it, as a click
@@ -187,8 +188,8 @@ struct wlr_surface *surface_at_coords(struct oxide_pointer *p,
         double lx, double ly, double *sx, double *sy);
 
 // Keep both Wayland keyboard focus and Rust's focused-window bookkeeping in
-// sync for pointer clicks and touch taps. Also used by touch code
-// (release_hold, handle_touch_down).
+// sync for pointer clicks, touch taps and hover focus (focus_follows_mouse).
+// Also used by touch code (release_hold, handle_touch_down).
 void focus_surface(struct oxide_pointer *p, struct wlr_surface *surface);
 
 // The cursor/touch signal handlers themselves — non-static so

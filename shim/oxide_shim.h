@@ -420,8 +420,9 @@ void oxide_handle_new_input(struct wlr_seat *seat, struct wlr_cursor *cursor,
 struct wlr_cursor *oxide_cursor_setup(struct wlr_output_layout *layout,
         struct wlr_scene *scene, struct wlr_seat *seat);
 
-// Register a hook called on every click with the clicked root wlr_surface,
-// so Rust's focus bookkeeping (Workspace.focused) follows mouse focus.
+// Register a hook called with the root wlr_surface whenever the pointer moves
+// keyboard focus (a click, a tap, or hover with focus_follows_mouse), so Rust's
+// focus bookkeeping (Workspace.focused) follows it.
 // Separate from oxide_cursor_setup: its userdata (the Server) is only
 // constructed after the cursor exists.
 void oxide_cursor_set_focus_callback(struct wlr_cursor *cursor,

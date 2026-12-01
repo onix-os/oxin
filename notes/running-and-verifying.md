@@ -20,10 +20,9 @@
   ("no seats available") — we create a minimal one via `oxide_seat_create`.
 - Gotcha: wlroots' xdg-shell header #includes `xdg-shell-protocol.h`, which is
   NOT a system header — build.rs generates it with `wayland-scanner` into OUT_DIR.
-- Input verification: no `wtype`/`ydotool` installed, so keystrokes can't be
-  injected from the agent. Verify keyboard *wiring* via log markers
-  ("keyboard attached", "keyboard focus -> toplevel"); verify actual typing by
-  hand — focus the nested 0xin window in the host, then type into foot.
+- Input verification: keys and pointer *can* be injected — see "Scripted
+  headless checks" below. Typing into a real app is still best checked by hand:
+  focus the nested 0xin window in the host, then type into foot.
 - Nested keyboard caveat: the Wayland backend only receives keys when the host
   (Hyprland) gives the 0xin window focus.
 
@@ -103,5 +102,43 @@ Then read the PNG (our window is a solid-color rect) and grep the log for our
 - wlroots debug logging is on via `oxide_log_init()` → very verbose (the first
   ~450 lines are EGL/DMA-BUF format enumeration; the interesting events are at the end).
 - A true headless backend run (`WLR_BACKENDS=headless`) creates **zero** outputs by
-  default — needs `WLR_HEADLESS_OUTPUTS=1`, and has no window to screenshot. Deferred
-  until we have screencopy or a socket for `grim` to attach to.
+  default — needs `WLR_HEADLESS_OUTPUTS=N`. 0xin speaks screencopy now, so `grim`
+  screenshots it directly: see the next section.
+
+## Scripted headless checks (verified 2026-12-01)
+0xin speaks screencopy and the virtual keyboard/pointer protocols, so a run can be
+driven and checked with no screen at all:
+
+- Start it headless with a *driver script* as argv; 0xin spawns it with
+  `WAYLAND_DISPLAY` set, so everything the script runs talks to this 0xin:
+  ```sh
+  WAYLAND_DISPLAY= WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_RENDERER=pixman \
+    OXIN_CONFIG=/tmp/test.lua timeout 90 target/debug/0xin ./drive.sh
+  ```
+  End the script with `0xinctl quit`. Outputs are 1280x720, placed left to right.
+- Tools aren't installed on the host; take them from nixpkgs onto `PATH`:
+  `nix build --no-link --print-out-paths nixpkgs#{foot,grim,wlrctl,wtype}`.
+- **Keys:** set `oxin.virtual_keyboard_binds = true`, then `wtype -M logo -k h -m logo`.
+  Hold the modifier with `-M logo`. `-P Super_L` presses a key that wtype's own
+  minimal keymap doesn't map to Mod4, so 0xin never sees Super held (this is why an
+  early Mod+drag test "failed").
+- **Pointer:** `wlrctl pointer move DX DY` (relative; `move -5000 -5000` resets to
+  the top-left). wlrctl can't hold a button. To press, drag and release, use
+  `tools/vptr` (build line at the top of `tools/vptr.c`), for example
+  `vptr p s 150 m 100 0 s 80 r`. Keep a press, its drag and its release in **one**
+  vptr run. When the client exits, its device is destroyed and wlroots releases any
+  held button.
+- **What to check:**
+  - Focus: give the test config pure, distinct border colours (`border_width = 6`,
+    focused `{1,0,0}`, unfocused `{0,0,1}`). Screenshot with `grim -t ppm` and
+    count red pixels per region of the screen.
+  - The cursor image: `grim -c -g "X,Y 60x60"` includes it.
+  - What a client was told: run it as `WAYLAND_DEBUG=1 foot 2> a.wl` and read its
+    `wl_pointer` / `wl_keyboard` enter, leave, motion and button events.
+- **Gotchas:**
+  - `wait` in a driver also waits for the foot windows it spawned, and so blocks
+    until the timeout.
+  - A window that appears under a resting pointer has not been *entered*. A
+    focus-follows-mouse test has to move the pointer into it.
+- For a fix, also run the scenario with the fix switched off and see it fail.
+  Otherwise a test that can't detect the bug looks the same as one that passes.

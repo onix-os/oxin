@@ -85,11 +85,12 @@ pub(crate) unsafe extern "C" fn handle_new_input(userdata: *mut c_void, data: *m
     );
 }
 
-/// Called by the shim on every click with the clicked root wlr_surface. The
-/// shim already moved seat keyboard focus; this keeps `Workspace.focused` in
-/// step so close/movefocus/movewindow act on the clicked window, not the last
-/// keyboard-focused one. A click on a non-toplevel surface (bar, wallpaper)
-/// matches nothing and changes nothing.
+/// Called by the shim whenever the pointer moves keyboard focus — a click or a
+/// tap, and with `focus_follows_mouse` the pointer entering a window — with
+/// that root wlr_surface. The shim already moved seat keyboard focus; this
+/// keeps `Workspace.focused` in step so close/movefocus/movewindow act on
+/// that window, not the last keyboard-focused one. A non-toplevel surface
+/// (bar, wallpaper) matches nothing and changes nothing.
 pub(crate) unsafe extern "C" fn handle_click_focus(userdata: *mut c_void, data: *mut c_void) {
     let server = &mut *(userdata as *mut Server);
     if server.locked {

@@ -75,8 +75,9 @@ static void handle_press_buffer_destroy(void *userdata, void *data) {
 }
 
 // Keep both Wayland keyboard focus and Rust's focused-window bookkeeping in
-// sync for pointer clicks and touch taps. Ordinary layer surfaces (notably an
-// on-screen keyboard) must not take focus from the app they are typing into.
+// sync for pointer clicks, touch taps and hover focus (maybe_hover_focus).
+// Ordinary layer surfaces (notably an on-screen keyboard) must not take focus
+// from the app they are typing into.
 void focus_surface(struct oxide_pointer *p, struct wlr_surface *surface) {
     struct wlr_surface *root =
             surface != NULL ? wlr_surface_get_root_surface(surface) : NULL;
@@ -379,7 +380,7 @@ struct wlr_cursor *oxide_cursor_setup(struct wlr_output_layout *layout,
     return cursor;
 }
 
-// Register the Rust click-focus hook (see handle_cursor_button). Separate
+// Register the Rust focus hook (see focus_surface). Separate
 // from oxide_cursor_setup because the Server pointer used as userdata is
 // only constructed after the cursor.
 void oxide_cursor_set_focus_callback(struct wlr_cursor *cursor,
