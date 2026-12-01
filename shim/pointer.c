@@ -143,6 +143,17 @@ static void process_motion(struct oxide_pointer *p, uint32_t time,
         wlr_cursor_set_xcursor(p->cursor, p->cursor_mgr, "grabbing");
         return;
     }
+    // A held button keeps the pointer on the surface it was pressed on. Not
+    // when wlroots runs a grab of its own (a drag-and-drop one would need the
+    // enters to find its target), nor once that surface has gone away.
+    struct wlr_seat_pointer_state *state = &p->seat->pointer_state;
+    if (p->press_held && state->focused_surface != NULL
+            && state->grab == state->default_grab) {
+        wlr_seat_pointer_notify_motion(p->seat, time,
+                p->cursor->x - p->press_origin_x,
+                p->cursor->y - p->press_origin_y);
+        return;
+    }
     pointer_update(p, time, may_focus);
 }
 
@@ -180,6 +191,20 @@ void handle_cursor_button(void *userdata, void *data) {
                 return;
             }
         }
+        // The first button down starts the implicit grab, on what is under
+        // the cursor — even if pointer focus had not caught up with it.
+        if (p->seat->pointer_state.button_count == 0) {
+            if (surface == NULL) {
+                wlr_seat_pointer_clear_focus(p->seat);
+            } else {
+                if (surface != p->seat->pointer_state.focused_surface) {
+                    wlr_seat_pointer_notify_enter(p->seat, surface, sx, sy);
+                }
+                p->press_held = true;
+                p->press_origin_x = p->cursor->x - sx;
+                p->press_origin_y = p->cursor->y - sy;
+            }
+        }
     } else {
         // A release ends an active grab and is swallowed with it — the
         // client never saw the press, so it must not see the release.
@@ -190,6 +215,13 @@ void handle_cursor_button(void *userdata, void *data) {
         }
     }
     wlr_seat_pointer_notify_button(p->seat, e->time_msec, e->button, e->state);
+    // Last button up ends the implicit grab: the pointer now enters whatever
+    // it was released over — focusing it, with focus_follows_mouse.
+    if (e->state == WL_POINTER_BUTTON_STATE_RELEASED
+            && p->seat->pointer_state.button_count == 0 && p->press_held) {
+        p->press_held = false;
+        pointer_update(p, e->time_msec, true);
+    }
 }
 
 void handle_cursor_axis(void *userdata, void *data) {

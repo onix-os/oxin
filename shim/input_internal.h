@@ -42,6 +42,12 @@ struct oxide_pointer {
     // oxin.focus_follows_mouse: entering a window focuses it, as a click
     // would (see maybe_hover_focus).
     bool focus_follows_mouse;
+    // Implicit grab: from a button press on a surface until the last button
+    // is released, motion goes to that surface, even outside it (a text
+    // selection or scrollbar drag). The surface's layout origin is kept from
+    // the press, as touch points keep theirs from touch-down.
+    bool press_held;
+    double press_origin_x, press_origin_y;
     // Rust pointer-grab hooks (Mod+drag move/resize of floating windows).
     // The button hook decides whether a press starts / a release ends a grab;
     // the motion hook applies an active grab. Either returning true means
