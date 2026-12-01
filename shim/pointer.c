@@ -188,6 +188,14 @@ void handle_cursor_button(void *userdata, void *data) {
             uint32_t mods = kb != NULL ? wlr_keyboard_get_modifiers(kb) : 0;
             if (p->grab_button_callback(p->grab_userdata, root, e->button,
                     mods, true, p->cursor->x, p->cursor->y)) {
+                // The window leaves the pointer for the grab's duration, so
+                // that it is entered again — and sets its own cursor over
+                // ours — when the grab ends. Not while a button already held
+                // keeps it on another window.
+                wlr_cursor_set_xcursor(p->cursor, p->cursor_mgr, "grabbing");
+                if (p->seat->pointer_state.button_count == 0) {
+                    wlr_seat_pointer_clear_focus(p->seat);
+                }
                 return;
             }
         }
@@ -211,6 +219,12 @@ void handle_cursor_button(void *userdata, void *data) {
         if (p->grab_button_callback != NULL
                 && p->grab_button_callback(p->grab_userdata, NULL, e->button,
                         0, false, p->cursor->x, p->cursor->y)) {
+            // Hand the pointer back to whatever is under it: entering it
+            // replaces the grab's cursor with the client's own. Not a hover
+            // focus — the drag ending over a neighbour does not pick it.
+            if (p->seat->pointer_state.button_count == 0) {
+                pointer_update(p, e->time_msec, false);
+            }
             return;
         }
     }
@@ -221,6 +235,18 @@ void handle_cursor_button(void *userdata, void *data) {
             && p->seat->pointer_state.button_count == 0 && p->press_held) {
         p->press_held = false;
         pointer_update(p, e->time_msec, true);
+    }
+}
+
+// A client sets the cursor image over its own surfaces (an I-beam over text,
+// a hand over a link, none at all for a video) — honoured only from the client
+// that has pointer focus, so a window cannot change the cursor over another.
+static void handle_request_set_cursor(void *userdata, void *data) {
+    struct oxide_pointer *p = userdata;
+    struct wlr_seat_pointer_request_set_cursor_event *e = data;
+    if (e->seat_client == p->seat->pointer_state.focused_client) {
+        wlr_cursor_set_surface(p->cursor, e->surface, e->hotspot_x,
+                e->hotspot_y);
     }
 }
 
@@ -288,6 +314,7 @@ struct wlr_cursor *oxide_cursor_setup(struct wlr_output_layout *layout,
     signal_add(&cursor->events.button, handle_cursor_button, p);
     signal_add(&cursor->events.axis, handle_cursor_axis, p);
     signal_add(&cursor->events.frame, handle_cursor_frame, p);
+    signal_add(&seat->events.request_set_cursor, handle_request_set_cursor, p);
     signal_add(&cursor->events.touch_down, handle_touch_down, p);
     signal_add(&cursor->events.touch_motion, handle_touch_motion, p);
     signal_add(&cursor->events.touch_up, handle_touch_up, p);
