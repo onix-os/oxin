@@ -1,0 +1,361 @@
+//! The GLES2 calls the renderer makes, and its shader programs. Only what is
+//! used is declared; libGLESv2 is already linked (see build.rs).
+//!
+//! The shaders are wlroots' own (`render/gles2/shaders`), so a frame drawn
+//! here matches one wlroots draws.
+
+use std::ffi::CString;
+use std::os::raw::{c_char, c_void};
+
+pub(crate) type GLuint = u32;
+pub(crate) type GLint = i32;
+pub(crate) type GLenum = u32;
+
+pub(crate) const TEXTURE_EXTERNAL_OES: GLenum = 0x8D65;
+const TEXTURE0: GLenum = 0x84C0;
+const TEXTURE_MAG_FILTER: GLenum = 0x2800;
+const TEXTURE_MIN_FILTER: GLenum = 0x2801;
+const NEAREST: GLint = 0x2600;
+const LINEAR: GLint = 0x2601;
+const BLEND: GLenum = 0x0BE2;
+const FLOAT: GLenum = 0x1406;
+const TRIANGLES: GLenum = 0x0004;
+const FRAGMENT_SHADER: GLenum = 0x8B30;
+const VERTEX_SHADER: GLenum = 0x8B31;
+const COMPILE_STATUS: GLenum = 0x8B81;
+const LINK_STATUS: GLenum = 0x8B82;
+
+extern "C" {
+    fn glActiveTexture(texture: GLenum);
+    fn glAttachShader(program: GLuint, shader: GLuint);
+    fn glBindTexture(target: GLenum, texture: GLuint);
+    fn glCompileShader(shader: GLuint);
+    fn glCreateProgram() -> GLuint;
+    fn glCreateShader(kind: GLenum) -> GLuint;
+    fn glDeleteProgram(program: GLuint);
+    fn glDeleteShader(shader: GLuint);
+    fn glDisable(cap: GLenum);
+    fn glDisableVertexAttribArray(index: GLuint);
+    fn glDrawArrays(mode: GLenum, first: GLint, count: i32);
+    fn glEnable(cap: GLenum);
+    fn glEnableVertexAttribArray(index: GLuint);
+    fn glGetAttribLocation(program: GLuint, name: *const c_char) -> GLint;
+    fn glGetProgramInfoLog(program: GLuint, size: i32, len: *mut i32, log: *mut c_char);
+    fn glGetProgramiv(program: GLuint, pname: GLenum, out: *mut GLint);
+    fn glGetShaderInfoLog(shader: GLuint, size: i32, len: *mut i32, log: *mut c_char);
+    fn glGetShaderiv(shader: GLuint, pname: GLenum, out: *mut GLint);
+    fn glGetUniformLocation(program: GLuint, name: *const c_char) -> GLint;
+    fn glLinkProgram(program: GLuint);
+    fn glShaderSource(shader: GLuint, n: i32, src: *const *const c_char, len: *const GLint);
+    fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint);
+    fn glUniform1f(loc: GLint, v: f32);
+    fn glUniform1i(loc: GLint, v: GLint);
+    fn glUniform4f(loc: GLint, a: f32, b: f32, c: f32, d: f32);
+    fn glUniformMatrix3fv(loc: GLint, n: i32, transpose: u8, m: *const f32);
+    fn glUseProgram(program: GLuint);
+    fn glVertexAttribPointer(
+        index: GLuint,
+        size: GLint,
+        kind: GLenum,
+        normalized: u8,
+        stride: i32,
+        ptr: *const c_void,
+    );
+}
+
+const COMMON_VERT: &str = "
+uniform mat3 proj;
+uniform mat3 tex_proj;
+attribute vec2 pos;
+varying vec2 v_texcoord;
+
+void main() {
+	vec3 pos3 = vec3(pos, 1.0);
+	gl_Position = vec4(pos3 * proj, 1.0);
+	v_texcoord = (pos3 * tex_proj).xy;
+}
+";
+
+const PRECISION: &str = "
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+";
+
+const QUAD_FRAG: &str = "
+uniform vec4 color;
+
+void main() {
+	gl_FragColor = color;
+}
+";
+
+/// The texture shaders differ only in the sampler and in whether the
+/// texture's alpha counts; `{sampler}` and `{sample}` are filled in.
+const TEX_FRAG: &str = "
+varying vec2 v_texcoord;
+uniform {sampler} tex;
+uniform float alpha;
+
+void main() {
+	gl_FragColor = {sample} * alpha;
+}
+";
+
+/// A compiled solid-colour program.
+pub(crate) struct QuadProgram {
+    program: GLuint,
+    proj: GLint,
+    color: GLint,
+    pos: GLuint,
+}
+
+/// A compiled texture program.
+pub(crate) struct TexProgram {
+    program: GLuint,
+    proj: GLint,
+    tex_proj: GLint,
+    tex: GLint,
+    alpha: GLint,
+    pos: GLuint,
+}
+
+/// Every program the renderer draws with. `external` is `None` on a driver
+/// without `GL_OES_EGL_image_external`; textures that need it are then left
+/// out (wlroots only hands those over where the extension exists).
+pub(crate) struct Programs {
+    pub quad: QuadProgram,
+    pub rgba: TexProgram,
+    pub rgbx: TexProgram,
+    pub external: Option<TexProgram>,
+}
+
+unsafe fn compile(kind: GLenum, src: &str) -> Result<GLuint, String> {
+    let shader = glCreateShader(kind);
+    let src = CString::new(src).map_err(|e| e.to_string())?;
+    glShaderSource(shader, 1, &src.as_ptr(), std::ptr::null());
+    glCompileShader(shader);
+    let mut ok = 0;
+    glGetShaderiv(shader, COMPILE_STATUS, &mut ok);
+    if ok == 0 {
+        let mut log = vec![0 as c_char; 1024];
+        glGetShaderInfoLog(
+            shader,
+            log.len() as i32,
+            std::ptr::null_mut(),
+            log.as_mut_ptr(),
+        );
+        glDeleteShader(shader);
+        let log = std::ffi::CStr::from_ptr(log.as_ptr()).to_string_lossy();
+        return Err(format!("shader compile failed: {log}"));
+    }
+    Ok(shader)
+}
+
+unsafe fn link(frag: &str) -> Result<GLuint, String> {
+    let vert = compile(VERTEX_SHADER, COMMON_VERT)?;
+    let frag = match compile(FRAGMENT_SHADER, frag) {
+        Ok(f) => f,
+        Err(e) => {
+            glDeleteShader(vert);
+            return Err(e);
+        }
+    };
+    let program = glCreateProgram();
+    glAttachShader(program, vert);
+    glAttachShader(program, frag);
+    glLinkProgram(program);
+    glDeleteShader(vert);
+    glDeleteShader(frag);
+    let mut ok = 0;
+    glGetProgramiv(program, LINK_STATUS, &mut ok);
+    if ok == 0 {
+        let mut log = vec![0 as c_char; 1024];
+        glGetProgramInfoLog(
+            program,
+            log.len() as i32,
+            std::ptr::null_mut(),
+            log.as_mut_ptr(),
+        );
+        glDeleteProgram(program);
+        let log = std::ffi::CStr::from_ptr(log.as_ptr()).to_string_lossy();
+        return Err(format!("program link failed: {log}"));
+    }
+    Ok(program)
+}
+
+unsafe fn uniform(program: GLuint, name: &str) -> GLint {
+    let name = CString::new(name).unwrap();
+    glGetUniformLocation(program, name.as_ptr())
+}
+
+unsafe fn attrib(program: GLuint, name: &str) -> GLuint {
+    let name = CString::new(name).unwrap();
+    glGetAttribLocation(program, name.as_ptr()) as GLuint
+}
+
+unsafe fn tex_program(extension: &str, sampler: &str, sample: &str) -> Result<TexProgram, String> {
+    let frag = format!(
+        "{extension}{PRECISION}{}",
+        TEX_FRAG
+            .replace("{sampler}", sampler)
+            .replace("{sample}", sample)
+    );
+    let program = link(&frag)?;
+    Ok(TexProgram {
+        program,
+        proj: uniform(program, "proj"),
+        tex_proj: uniform(program, "tex_proj"),
+        tex: uniform(program, "tex"),
+        alpha: uniform(program, "alpha"),
+        pos: attrib(program, "pos"),
+    })
+}
+
+impl Programs {
+    /// Compile everything. Needs the renderer's EGL context current, which
+    /// it is inside a render pass.
+    pub(crate) unsafe fn new() -> Result<Programs, String> {
+        let quad = link(&format!("{PRECISION}{QUAD_FRAG}"))?;
+        let quad = QuadProgram {
+            program: quad,
+            proj: uniform(quad, "proj"),
+            color: uniform(quad, "color"),
+            pos: attrib(quad, "pos"),
+        };
+        let rgba = tex_program("", "sampler2D", "texture2D(tex, v_texcoord)")?;
+        let rgbx = tex_program("", "sampler2D", "vec4(texture2D(tex, v_texcoord).rgb, 1.0)")?;
+        let external = tex_program(
+            "#extension GL_OES_EGL_image_external : require\n",
+            "samplerExternalOES",
+            "texture2D(tex, v_texcoord)",
+        )
+        .ok();
+        Ok(Programs {
+            quad,
+            rgba,
+            rgbx,
+            external,
+        })
+    }
+}
+
+/// Draw the unit square stretched over `dst`, once per clip rectangle — only
+/// that part of it — the way wlroots' pass clips (`render()` in
+/// `render/gles2/pass.c`), so no scissor state is involved.
+unsafe fn draw_clipped(pos: GLuint, dst: &super::geom::Rect, clips: &[super::geom::Rect]) {
+    let (w, h) = (dst.w as f32, dst.h as f32);
+    let mut verts: Vec<f32> = Vec::with_capacity(clips.len() * 12);
+    for c in clips {
+        let x1 = (c.x - dst.x) as f32 / w;
+        let y1 = (c.y - dst.y) as f32 / h;
+        let x2 = (c.x + c.w - dst.x) as f32 / w;
+        let y2 = (c.y + c.h - dst.y) as f32 / h;
+        verts.extend_from_slice(&[x1, y1, x2, y1, x1, y2, x2, y1, x2, y2, x1, y2]);
+    }
+    if verts.is_empty() {
+        return;
+    }
+    glEnableVertexAttribArray(pos);
+    glVertexAttribPointer(pos, 2, FLOAT, 0, 0, verts.as_ptr() as *const c_void);
+    glDrawArrays(TRIANGLES, 0, (verts.len() / 2) as i32);
+    glDisableVertexAttribArray(pos);
+}
+
+fn set_blend(on: bool) {
+    unsafe {
+        if on {
+            glEnable(BLEND);
+        } else {
+            glDisable(BLEND);
+        }
+    }
+}
+
+/// A solid rectangle, `color` premultiplied.
+pub(crate) unsafe fn draw_rect(
+    programs: &Programs,
+    proj: &super::geom::Mat3,
+    dst: &super::geom::Rect,
+    color: [f32; 4],
+    clips: &[super::geom::Rect],
+) {
+    let p = &programs.quad;
+    set_blend(color[3] != 1.0);
+    glUseProgram(p.program);
+    glUniformMatrix3fv(p.proj, 1, 0, super::geom::box_matrix(proj, dst).as_ptr());
+    glUniform4f(p.color, color[0], color[1], color[2], color[3]);
+    draw_clipped(p.pos, dst, clips);
+}
+
+/// A texture to draw: its GL name and target, whether its alpha counts, and
+/// its size in pixels.
+#[derive(Clone, Copy)]
+pub(crate) struct GlTexture {
+    pub id: GLuint,
+    pub target: GLenum,
+    pub has_alpha: bool,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// How a texture is drawn: the part of it (`src`, texture pixels), where to
+/// (`dst`, buffer pixels), turned by `transform`, at `alpha`, `nearest`
+/// sampling or bilinear.
+pub(crate) struct TextureDraw {
+    pub tex: GlTexture,
+    pub src: (f64, f64, f64, f64),
+    pub dst: super::geom::Rect,
+    pub transform: super::geom::Transform,
+    pub alpha: f32,
+    pub nearest: bool,
+}
+
+/// Draw a texture; false when it needs a program this driver lacks.
+pub(crate) unsafe fn draw_texture(
+    programs: &Programs,
+    proj: &super::geom::Mat3,
+    draw: &TextureDraw,
+    clips: &[super::geom::Rect],
+) -> bool {
+    let tex = &draw.tex;
+    let p = match tex.target {
+        TEXTURE_EXTERNAL_OES => match &programs.external {
+            Some(p) => p,
+            None => return false,
+        },
+        _ if tex.has_alpha => &programs.rgba,
+        _ => &programs.rgbx,
+    };
+    // An opaque texture at full alpha covers what is under it outright.
+    set_blend(tex.has_alpha || draw.alpha != 1.0);
+    glUseProgram(p.program);
+    glActiveTexture(TEXTURE0);
+    glBindTexture(tex.target, tex.id);
+    let filter = if draw.nearest { NEAREST } else { LINEAR };
+    glTexParameteri(tex.target, TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(tex.target, TEXTURE_MAG_FILTER, filter);
+    glUniform1i(p.tex, 0);
+    glUniform1f(p.alpha, draw.alpha);
+    glUniformMatrix3fv(
+        p.proj,
+        1,
+        0,
+        super::geom::box_matrix(proj, &draw.dst).as_ptr(),
+    );
+    let (sx, sy, sw, sh) = draw.src;
+    let (tw, th) = (f64::from(tex.width), f64::from(tex.height));
+    let normalised = (
+        (sx / tw) as f32,
+        (sy / th) as f32,
+        (sw / tw) as f32,
+        (sh / th) as f32,
+    );
+    let tex_m = super::geom::tex_matrix(normalised, draw.transform);
+    glUniformMatrix3fv(p.tex_proj, 1, 0, tex_m.as_ptr());
+    draw_clipped(p.pos, &draw.dst, clips);
+    glBindTexture(tex.target, 0);
+    true
+}

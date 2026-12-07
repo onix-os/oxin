@@ -28,4 +28,11 @@
 #include <wlr/types/wlr_fractional_scale_v1.h> // wlr_fractional_scale_manager_v1_create
 #include <wlr/types/wlr_pointer_gestures_v1.h> // wlr_pointer_gestures_v1_create
 #include <wlr/util/log.h>            // wlr_log_*
+// 0xin's own renderer (src/render): the output frame, damage ring, textures.
+#include <wlr/render/gles2.h>        // wlr_gles2_texture_get_attribs, wlr_renderer_is_gles2
+#include <wlr/render/pass.h>         // wlr_renderer_begin_buffer_pass, wlr_render_pass_submit
+#include <wlr/render/swapchain.h>    // wlr_swapchain_acquire
+#include <wlr/render/wlr_texture.h>  // wlr_texture_destroy
+#include <wlr/types/wlr_buffer.h>    // wlr_client_buffer_get, wlr_buffer_unlock
+#include <wlr/types/wlr_damage_ring.h> // wlr_damage_ring_rotate_buffer
 #include <wlr/version.h>             // WLR_VERSION_STR

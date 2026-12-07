@@ -255,9 +255,18 @@ void oxide_scene_output_render(struct wlr_scene_output *scene_output) {
     // The scene does the damage-tracked render pass internally, then we tell
     // clients their frame was shown so they can produce the next one.
     wlr_scene_output_commit(scene_output, NULL);
+    oxide_scene_output_frame_done(scene_output);
+}
+
+void oxide_scene_output_frame_done(struct wlr_scene_output *scene_output) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(scene_output, &now);
+}
+
+struct oxide_listener *oxide_buffer_add_destroy(struct wlr_buffer *buffer,
+        oxide_callback callback, void *userdata) {
+    return signal_add(&buffer->events.destroy, callback, userdata);
 }
 
 void oxide_output_get_size(struct wlr_output *output, int *width, int *height) {

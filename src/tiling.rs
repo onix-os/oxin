@@ -427,6 +427,7 @@ pub(crate) mod tests {
             renderer: ptr::null_mut(),
             allocator: ptr::null_mut(),
             corner_program: ptr::null_mut(),
+            own_render: crate::render::OwnRenderer::off(),
             tree_bg_fallback: ptr::null_mut(),
             tree_layer_bg: ptr::null_mut(),
             tree_layer_bottom: ptr::null_mut(),

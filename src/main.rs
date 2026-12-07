@@ -31,6 +31,7 @@ mod lua;
 mod output;
 mod output_power;
 mod reload;
+mod render;
 mod scratchpad;
 mod session_lock;
 mod state;
@@ -203,6 +204,7 @@ fn main() {
             renderer,
             allocator,
             corner_program,
+            own_render: render::OwnRenderer::new(renderer),
             tree_bg_fallback,
             tree_layer_bg,
             tree_layer_bottom,

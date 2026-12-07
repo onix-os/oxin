@@ -272,7 +272,7 @@ unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
                 "0xin: forced repaint (output {}, {} left)",
                 pos, server.outputs[pos].repaint_frames
             );
-            oxide_scene_output_render(ctx.scene_output);
+            crate::render::render_output(server, ctx.scene_output);
             // Keep the loop alive until we've forced the full set of repaints.
             if server.outputs[pos].repaint_frames > 0 {
                 oxide_output_schedule_frame(ctx.wlr_output);
@@ -280,7 +280,7 @@ unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
             return;
         }
     }
-    oxide_scene_output_render(ctx.scene_output);
+    crate::render::render_output(server, ctx.scene_output);
 }
 
 /// Size of the phone-profile gesture handle drawn at an output's bottom edge.

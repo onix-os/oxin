@@ -1,0 +1,355 @@
+//! One output frame, drawn by 0xin instead of `wlr_scene_output_commit`.
+//!
+//! The scene graph is still wlroots' (positions, stacking, which surfaces
+//! show), and so is its damage ring, which wlroots keeps filling as nodes
+//! change. What this replaces is the drawing: the scene is walked into a list
+//! of items, hidden parts are culled top-down (as Hyprland's render pass
+//! does), and the rest is drawn with our own shaders straight into the
+//! output's buffer — no intermediate framebuffer.
+
+use std::mem::{offset_of, MaybeUninit};
+use std::ptr;
+
+use super::geom::{box_transform, scale_box, scale_box_inner, Rect, Region, Transform};
+use super::gl::{self, GlTexture, TextureDraw};
+use crate::state::Server;
+use crate::wlr;
+
+/// Something to draw, in output-buffer pixels.
+enum Kind {
+    Rect([f32; 4]),
+    Texture(TextureDraw),
+}
+
+struct Item {
+    kind: Kind,
+    dst: Rect,
+    /// Where it hides everything below it.
+    opaque: Vec<Rect>,
+    /// What of it is drawn: the damage left once everything above has
+    /// covered its part.
+    clip: Region,
+}
+
+/// How the output maps scene (logical) coordinates onto its buffer.
+struct OutputGeom {
+    /// The scene output's position in the layout.
+    ox: i32,
+    oy: i32,
+    scale: f32,
+    /// The output's transform, and its inverse: logical → buffer.
+    out: Transform,
+    inv: Transform,
+    /// The output's size in its own orientation, buffer pixels.
+    trans_w: i32,
+    trans_h: i32,
+}
+
+impl OutputGeom {
+    /// The scene's `transform_output_box`.
+    fn to_buffer(&self, r: &Rect) -> Rect {
+        box_transform(
+            &scale_box(r, self.scale),
+            self.inv,
+            self.trans_w,
+            self.trans_h,
+        )
+    }
+
+    fn to_buffer_inner(&self, r: &Rect) -> Rect {
+        box_transform(
+            &scale_box_inner(r, self.scale),
+            self.inv,
+            self.trans_w,
+            self.trans_h,
+        )
+    }
+}
+
+/// `wl_container_of` for a scene node's `link` in its parent's children.
+unsafe fn node_from_link(link: *mut wlr::wl_list) -> *mut wlr::wlr_scene_node {
+    (link as *mut u8).sub(offset_of!(wlr::wlr_scene_node, link)) as *mut wlr::wlr_scene_node
+}
+
+unsafe fn region_rects(region: *const wlr::pixman_region32_t) -> Vec<Rect> {
+    let mut n = 0;
+    let boxes = wlr::pixman_region32_rectangles(region, &mut n);
+    (0..n as usize)
+        .map(|i| {
+            let b = &*boxes.add(i);
+            Rect::new(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1)
+        })
+        .collect()
+}
+
+/// The GL texture a buffer node shows and the buffer's size in pixels, if
+/// it has one.
+unsafe fn texture_of(
+    server: &mut Server,
+    sb: *mut wlr::wlr_scene_buffer,
+) -> Option<(GlTexture, i32, i32)> {
+    let buffer = (*sb).buffer;
+    let (texture, size) = if buffer.is_null() {
+        // wlroots drew this node itself at some point (a fullscreen frame,
+        // a fallback) and, as it does with buffers it doesn't get from a
+        // client, kept only its own upload and let the buffer go. That
+        // texture and size are private to wlr_scene_buffer: a deliberate
+        // dependency on wlroots 0.19's layout, read from its headers.
+        let private = &(*sb).WLR_PRIVATE;
+        (
+            private.texture,
+            (private.buffer_width, private.buffer_height),
+        )
+    } else {
+        let size = ((*buffer).width, (*buffer).height);
+        // A client's buffer was uploaded when it committed.
+        let client = wlr::wlr_client_buffer_get(buffer);
+        if !client.is_null() {
+            ((*client).texture, size)
+        } else {
+            // One of 0xin's own (wallpaper, border corners): upload once,
+            // keep until the buffer goes away.
+            (server.own_render.texture_for(server.renderer, buffer), size)
+        }
+    };
+    if texture.is_null() {
+        return None;
+    }
+    let mut attribs = MaybeUninit::<wlr::wlr_gles2_texture_attribs>::zeroed().assume_init();
+    wlr::wlr_gles2_texture_get_attribs(texture, &mut attribs);
+    let tex = GlTexture {
+        id: attribs.tex,
+        target: attribs.target,
+        has_alpha: attribs.has_alpha,
+        width: (*texture).width,
+        height: (*texture).height,
+    };
+    Some((tex, size.0, size.1))
+}
+
+/// Walk the scene from `node`, bottom to top, adding what is visible on this
+/// output. `x`, `y` is the parent's position in the layout.
+unsafe fn collect(
+    server: &mut Server,
+    node: *mut wlr::wlr_scene_node,
+    x: i32,
+    y: i32,
+    geom: &OutputGeom,
+    bounds: &Rect,
+    items: &mut Vec<Item>,
+) {
+    if !(*node).enabled {
+        return;
+    }
+    let (x, y) = (x + (*node).x, y + (*node).y);
+    match (*node).type_ {
+        wlr::wlr_scene_node_type_WLR_SCENE_NODE_TREE => {
+            let tree = node as *mut wlr::wlr_scene_tree;
+            let head = ptr::addr_of_mut!((*tree).children);
+            let mut link = (*head).next;
+            while link != head {
+                // Read the next link first: nothing here unlinks, but it
+                // costs nothing to be safe.
+                let next = (*link).next;
+                collect(server, node_from_link(link), x, y, geom, bounds, items);
+                link = next;
+            }
+        }
+        wlr::wlr_scene_node_type_WLR_SCENE_NODE_RECT => {
+            let rect = &*(node as *mut wlr::wlr_scene_rect);
+            if rect.color[3] == 0.0 {
+                return;
+            }
+            let logical = Rect::new(x - geom.ox, y - geom.oy, rect.width, rect.height);
+            let dst = geom.to_buffer(&logical);
+            if dst.intersect(bounds).is_none() {
+                return;
+            }
+            let opaque = if rect.color[3] == 1.0 {
+                vec![geom.to_buffer_inner(&logical)]
+            } else {
+                Vec::new()
+            };
+            items.push(Item {
+                kind: Kind::Rect(rect.color),
+                dst,
+                opaque,
+                clip: Region::default(),
+            });
+        }
+        wlr::wlr_scene_node_type_WLR_SCENE_NODE_BUFFER => {
+            let sb = node as *mut wlr::wlr_scene_buffer;
+            let Some((tex, buf_w, buf_h)) = texture_of(server, sb) else {
+                return;
+            };
+            let transform = Transform((*sb).transform);
+            let (w, h) = if (*sb).dst_width > 0 && (*sb).dst_height > 0 {
+                ((*sb).dst_width, (*sb).dst_height)
+            } else if transform.swaps_axes() {
+                (buf_h, buf_w)
+            } else {
+                (buf_w, buf_h)
+            };
+            let logical = Rect::new(x - geom.ox, y - geom.oy, w, h);
+            let dst = geom.to_buffer(&logical);
+            if dst.intersect(bounds).is_none() {
+                return;
+            }
+            let src = (*sb).src_box;
+            let src = if src.width > 0.0 && src.height > 0.0 {
+                (src.x, src.y, src.width, src.height)
+            } else {
+                (0.0, 0.0, f64::from(tex.width), f64::from(tex.height))
+            };
+            let alpha = (*sb).opacity;
+            // As the scene's `scene_node_opaque_region`: nothing hides below
+            // a translucent node; an opaque texture hides its whole box;
+            // otherwise the client's own opaque region does.
+            let opaque = if alpha != 1.0 {
+                Vec::new()
+            } else if !tex.has_alpha {
+                vec![geom.to_buffer_inner(&logical)]
+            } else {
+                let mut local = Vec::new();
+                for r in region_rects(&(*sb).opaque_region) {
+                    if let Some(r) = r.intersect(&Rect::new(0, 0, w, h)) {
+                        local.push(Rect::new(r.x + logical.x, r.y + logical.y, r.w, r.h));
+                    }
+                }
+                local.iter().map(|r| geom.to_buffer_inner(r)).collect()
+            };
+            // The buffer's own transform undone, then the output's.
+            let tex_transform = transform.invert().compose(geom.out);
+            items.push(Item {
+                kind: Kind::Texture(TextureDraw {
+                    tex,
+                    src,
+                    dst,
+                    transform: tex_transform,
+                    alpha,
+                    nearest: (*sb).filter_mode
+                        == wlr::wlr_scale_filter_mode_WLR_SCALE_FILTER_NEAREST,
+                }),
+                dst,
+                opaque,
+                clip: Region::default(),
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Draw and present one frame on `scene_output`. False if it could not be
+/// drawn; the caller then lets wlroots try.
+pub(super) unsafe fn draw(server: &mut Server, scene_output: *mut wlr::wlr_scene_output) -> bool {
+    let so = &mut *scene_output;
+    let output = so.output;
+    let mut state = MaybeUninit::<wlr::wlr_output_state>::zeroed().assume_init();
+    wlr::wlr_output_state_init(&mut state);
+    let ok = draw_into(server, so, output, &mut state);
+    wlr::wlr_output_state_finish(&mut state);
+    ok
+}
+
+unsafe fn draw_into(
+    server: &mut Server,
+    so: &mut wlr::wlr_scene_output,
+    output: *mut wlr::wlr_output,
+    state: &mut wlr::wlr_output_state,
+) -> bool {
+    if !wlr::wlr_output_configure_primary_swapchain(output, state, &mut (*output).swapchain) {
+        return false;
+    }
+    let buffer = wlr::wlr_swapchain_acquire((*output).swapchain);
+    if buffer.is_null() {
+        return false;
+    }
+    let (buf_w, buf_h) = ((*buffer).width, (*buffer).height);
+    let pass = wlr::wlr_renderer_begin_buffer_pass((*output).renderer, buffer, ptr::null());
+    if pass.is_null() {
+        wlr::wlr_buffer_unlock(buffer);
+        return false;
+    }
+
+    // What changed since the last frame, for the backend; and what this
+    // buffer is missing, given its age, for us to draw.
+    let mut new_damage = MaybeUninit::<wlr::pixman_region32_t>::zeroed().assume_init();
+    wlr::pixman_region32_init(&mut new_damage);
+    wlr::pixman_region32_copy(&mut new_damage, &so.damage_ring.current);
+    let mut damage = MaybeUninit::<wlr::pixman_region32_t>::zeroed().assume_init();
+    wlr::pixman_region32_init(&mut damage);
+    wlr::wlr_damage_ring_rotate_buffer(&mut so.damage_ring, buffer, &mut damage);
+
+    let transform = Transform((*output).transform);
+    let (trans_w, trans_h) = if transform.swaps_axes() {
+        (buf_h, buf_w)
+    } else {
+        (buf_w, buf_h)
+    };
+    let geom = OutputGeom {
+        ox: so.x,
+        oy: so.y,
+        scale: (*output).scale,
+        out: transform,
+        inv: transform.invert(),
+        trans_w,
+        trans_h,
+    };
+    let bounds = Rect::new(0, 0, buf_w, buf_h);
+
+    let mut items = Vec::new();
+    let root = ptr::addr_of_mut!((*server.scene).tree.node);
+    collect(server, root, 0, 0, &geom, &bounds, &mut items);
+
+    // Top-down: each item gets what damage is still uncovered, then covers
+    // its opaque part for everything below.
+    let mut remaining = Region(region_rects(&damage));
+    for item in items.iter_mut().rev() {
+        item.clip = remaining.intersect_rect(&item.dst);
+        if item.clip.is_empty() {
+            continue;
+        }
+        for r in &item.opaque {
+            remaining.subtract_rect(r);
+        }
+    }
+
+    let drawn = match server.own_render.programs() {
+        Some(programs) => {
+            let proj = super::geom::projection(buf_w, buf_h, Transform::FLIPPED_180);
+            // Whatever nothing covers is black, as in wlroots.
+            gl::draw_rect(programs, &proj, &bounds, [0.0, 0.0, 0.0, 1.0], &remaining.0);
+            for item in &items {
+                if item.clip.is_empty() {
+                    continue;
+                }
+                match &item.kind {
+                    Kind::Rect(color) => {
+                        gl::draw_rect(programs, &proj, &item.dst, *color, &item.clip.0)
+                    }
+                    Kind::Texture(t) => {
+                        gl::draw_texture(programs, &proj, t, &item.clip.0);
+                    }
+                }
+            }
+            true
+        }
+        None => false,
+    };
+
+    wlr::wlr_output_add_software_cursors_to_render_pass(output, pass, &damage);
+    wlr::pixman_region32_fini(&mut damage);
+
+    if !wlr::wlr_render_pass_submit(pass) || !drawn {
+        wlr::wlr_buffer_unlock(buffer);
+        // The buffer's contents are now unknown: draw all of it next time.
+        wlr::wlr_damage_ring_add_whole(&mut so.damage_ring);
+        wlr::pixman_region32_fini(&mut new_damage);
+        return false;
+    }
+    wlr::wlr_output_state_set_buffer(state, buffer);
+    wlr::wlr_buffer_unlock(buffer);
+    wlr::wlr_output_state_set_damage(state, &new_damage);
+    wlr::pixman_region32_fini(&mut new_damage);
+    wlr::wlr_output_commit_state(output, state)
+}

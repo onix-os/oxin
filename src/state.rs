@@ -66,6 +66,8 @@ pub(crate) struct Server {
     /// see shim/gles2_corner.c); NULL if compilation failed at startup, in
     /// which case corner-radius masking is silently unavailable.
     pub(crate) corner_program: *mut c_void,
+    /// 0xin's own renderer, which draws output frames (`crate::render`).
+    pub(crate) own_render: crate::render::OwnRenderer,
     /// Ordered scene trees for z-layering. Creation order is paint order
     /// (later = on top): the config background, then layer-shell background,
     /// bottom, app windows (normal), layer-shell top, then overlay.

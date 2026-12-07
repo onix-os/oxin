@@ -1,0 +1,158 @@
+//! 0xin's own renderer: draws each output frame with our own GLES2 shaders
+//! instead of wlroots' scene renderer, which has no place to hook a shader
+//! in. wlroots still keeps the scene graph and its damage; see `frame`.
+//!
+//! wlroots draws instead when the renderer is not GLES2 (pixman, Vulkan),
+//! when a fullscreen window fills the output (so it can be scanned out
+//! directly), when `OXIN_RENDERER=wlroots` asks for it, and if our shaders
+//! ever fail to compile.
+
+mod frame;
+mod geom;
+mod gl;
+
+use std::collections::HashMap;
+use std::os::raw::c_void;
+
+use crate::ffi::{
+    oxide_buffer_add_destroy, oxide_listener_remove, oxide_scene_output_frame_done,
+    oxide_scene_output_render, ShimListener,
+};
+use crate::state::Server;
+use crate::wlr;
+
+/// The renderer's state: whether it is in use, its compiled programs, and
+/// textures for 0xin's own buffers (clients' come with their buffers).
+pub(crate) struct OwnRenderer {
+    enabled: bool,
+    failed: bool,
+    programs: Option<gl::Programs>,
+    textures: HashMap<usize, (*mut wlr::wlr_texture, *mut ShimListener)>,
+}
+
+impl OwnRenderer {
+    /// In use on a GLES2 renderer, unless `OXIN_RENDERER=wlroots`.
+    pub(crate) unsafe fn new(renderer: *mut wlr::wlr_renderer) -> Self {
+        let forced_off = std::env::var("OXIN_RENDERER").is_ok_and(|v| v == "wlroots");
+        let gles2 = wlr::wlr_renderer_is_gles2(renderer);
+        let enabled = gles2 && !forced_off;
+        eprintln!(
+            "0xin: frames drawn by {}",
+            if enabled {
+                "0xin's own renderer"
+            } else if forced_off {
+                "wlroots (OXIN_RENDERER=wlroots)"
+            } else {
+                "wlroots (the renderer is not GLES2)"
+            }
+        );
+        let mut r = Self::off();
+        r.enabled = enabled;
+        r
+    }
+
+    /// Not in use (tests, which have no renderer).
+    pub(crate) fn off() -> Self {
+        OwnRenderer {
+            enabled: false,
+            failed: false,
+            programs: None,
+            textures: HashMap::new(),
+        }
+    }
+
+    /// Whether frames are ours: what features drawn in our shaders
+    /// (rounded corners) depend on.
+    pub(crate) fn active(&self) -> bool {
+        self.enabled && !self.failed
+    }
+
+    /// The programs, compiled on first use (inside a render pass, where the
+    /// renderer's GL context is current). A failure is final: wlroots draws
+    /// from then on.
+    fn programs(&mut self) -> Option<&gl::Programs> {
+        if self.programs.is_none() && !self.failed {
+            match unsafe { gl::Programs::new() } {
+                Ok(p) => self.programs = Some(p),
+                Err(e) => {
+                    eprintln!("0xin: own renderer off, wlroots draws instead: {e}");
+                    self.failed = true;
+                }
+            }
+        }
+        self.programs.as_ref()
+    }
+
+    /// The texture for one of 0xin's own buffers, uploaded the first time
+    /// and dropped when the buffer is destroyed.
+    unsafe fn texture_for(
+        &mut self,
+        renderer: *mut wlr::wlr_renderer,
+        buffer: *mut wlr::wlr_buffer,
+    ) -> *mut wlr::wlr_texture {
+        if let Some((texture, _)) = self.textures.get(&(buffer as usize)) {
+            return *texture;
+        }
+        let texture = wlr::wlr_texture_from_buffer(renderer, buffer);
+        if texture.is_null() {
+            return texture;
+        }
+        // wlroots emits a buffer's destroy with no data, so the listener
+        // carries which buffer (and whose cache) it is about.
+        let token = Box::into_raw(Box::new(DestroyToken {
+            renderer: self,
+            buffer: buffer as usize,
+        }));
+        let listener =
+            oxide_buffer_add_destroy(buffer, handle_buffer_destroy, token as *mut c_void);
+        self.textures.insert(buffer as usize, (texture, listener));
+        texture
+    }
+}
+
+/// What a buffer-destroy listener needs to drop that buffer's texture.
+struct DestroyToken {
+    renderer: *mut OwnRenderer,
+    buffer: usize,
+}
+
+unsafe extern "C" fn handle_buffer_destroy(userdata: *mut c_void, _data: *mut c_void) {
+    let token = Box::from_raw(userdata as *mut DestroyToken);
+    let renderer = &mut *token.renderer;
+    if let Some((texture, listener)) = renderer.textures.remove(&token.buffer) {
+        wlr::wlr_texture_destroy(texture);
+        // wlroots requires the destroy listeners gone before it frees the
+        // buffer; removing ourselves while the signal runs is allowed.
+        oxide_listener_remove(listener);
+    }
+}
+
+/// Whether a fullscreen window fills the output `scene_output` shows: then
+/// wlroots draws it, so the window's buffer can go to the screen directly.
+unsafe fn shows_fullscreen(server: &Server, scene_output: *mut wlr::wlr_scene_output) -> bool {
+    if server.locked {
+        return false;
+    }
+    let output = (*scene_output).output;
+    let Some(o) = server.outputs.iter().find(|o| o.wlr_output == output) else {
+        return false;
+    };
+    server.workspaces[o.workspace]
+        .windows
+        .iter()
+        .any(|&tl| (*tl).fullscreen)
+}
+
+/// Draw and present one frame on `scene_output`, then tell its clients.
+pub(crate) unsafe fn render_output(server: &mut Server, scene_output: *mut wlr::wlr_scene_output) {
+    if !server.own_render.active() || shows_fullscreen(server, scene_output) {
+        oxide_scene_output_render(scene_output);
+        return;
+    }
+    if wlr::wlr_scene_output_needs_frame(scene_output) && !frame::draw(server, scene_output) {
+        // Let wlroots have a go at this frame; it sends the frame events.
+        oxide_scene_output_render(scene_output);
+        return;
+    }
+    oxide_scene_output_frame_done(scene_output);
+}

@@ -176,6 +176,12 @@ extern "C" {
         layout: *mut wlr::wlr_output_layout,
     ) -> *mut wlr::wlr_output;
     pub(crate) fn oxide_scene_output_render(scene_output: *mut wlr::wlr_scene_output);
+    pub(crate) fn oxide_scene_output_frame_done(scene_output: *mut wlr::wlr_scene_output);
+    pub(crate) fn oxide_buffer_add_destroy(
+        buffer: *mut wlr::wlr_buffer,
+        callback: ShimCallback,
+        userdata: *mut c_void,
+    ) -> *mut ShimListener;
     pub(crate) fn oxide_output_schedule_frame(output: *mut wlr::wlr_output);
     pub(crate) fn oxide_xdg_shell_add_new_toplevel(
         shell: *mut wlr::wlr_xdg_shell,

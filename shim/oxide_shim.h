@@ -197,6 +197,14 @@ struct wlr_output *oxide_output_at_cursor(struct wlr_cursor *cursor,
         struct wlr_output_layout *layout);
 // Render + present one frame for this scene output (owns the timespec/clock).
 void oxide_scene_output_render(struct wlr_scene_output *scene_output);
+// Tell the clients on this output their frame was shown, so they draw the
+// next (0xin's own renderer presents the frame itself, then calls this).
+void oxide_scene_output_frame_done(struct wlr_scene_output *scene_output);
+// Called with the buffer when `buffer` is destroyed (the own renderer's
+// texture cache drops its texture then).
+struct wlr_buffer;
+struct oxide_listener *oxide_buffer_add_destroy(struct wlr_buffer *buffer,
+        oxide_callback callback, void *userdata);
 // Request a `frame` event once the output is ready (kicks the first paint).
 void oxide_output_schedule_frame(struct wlr_output *output);
 // Enable/disable the output's physical power state (DPMS on/off) — owns the
