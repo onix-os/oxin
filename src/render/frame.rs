@@ -7,11 +7,14 @@
 //! does), and the rest is drawn with our own shaders straight into the
 //! output's buffer — no intermediate framebuffer.
 
+use std::collections::HashMap;
 use std::mem::{offset_of, MaybeUninit};
+use std::os::raw::c_void;
 use std::ptr;
 
 use super::geom::{box_transform, scale_box, scale_box_inner, Rect, Region, Transform};
-use super::gl::{self, GlTexture, TextureDraw};
+use super::gl::{self, GlTexture, Rounding, TextureDraw};
+use crate::ffi::{oxide_xdg_toplevel_surface, oxide_xdg_toplevel_window_box};
 use crate::state::Server;
 use crate::wlr;
 
@@ -64,6 +67,41 @@ impl OutputGeom {
             self.trans_h,
         )
     }
+}
+
+/// A window to round: its root surface and its window box size, keyed by
+/// its scene tree (whose position is the box's top-left).
+type RoundedWindows = HashMap<usize, (*mut c_void, i32, i32)>;
+
+/// Inside a rounded window's scene tree: its root surface, and its box in
+/// output-relative logical pixels.
+#[derive(Clone, Copy)]
+struct RoundCtx {
+    surface: *mut c_void,
+    logical: Rect,
+}
+
+/// The windows whose corners this frame rounds: tiled and floating ones,
+/// not fullscreen, with a size known. Popups, layers and borders are other
+/// scene nodes and never are.
+unsafe fn rounded_windows(server: &Server) -> RoundedWindows {
+    let mut windows = HashMap::new();
+    if server.config.corner_radius <= 0 {
+        return windows;
+    }
+    for ws in server.workspaces.values() {
+        for &tl in &ws.windows {
+            if (*tl).fullscreen {
+                continue;
+            }
+            let (mut w, mut h) = (0, 0);
+            if oxide_xdg_toplevel_window_box((*tl).xdg_toplevel, &mut w, &mut h) {
+                let surface = oxide_xdg_toplevel_surface((*tl).xdg_toplevel);
+                windows.insert((*tl).scene_tree as usize, (surface, w, h));
+            }
+        }
+    }
+    windows
 }
 
 /// `wl_container_of` for a scene node's `link` in its parent's children.
@@ -127,23 +165,39 @@ unsafe fn texture_of(
     Some((tex, size.0, size.1))
 }
 
+/// What a walk of the scene needs that stays the same throughout it.
+struct Walk<'a> {
+    geom: &'a OutputGeom,
+    bounds: Rect,
+    rounded: &'a RoundedWindows,
+}
+
 /// Walk the scene from `node`, bottom to top, adding what is visible on this
-/// output. `x`, `y` is the parent's position in the layout.
+/// output. `x`, `y` is the parent's position in the layout; `round`, the
+/// rounded window the walk is inside of, if any.
 unsafe fn collect(
     server: &mut Server,
     node: *mut wlr::wlr_scene_node,
     x: i32,
     y: i32,
-    geom: &OutputGeom,
-    bounds: &Rect,
+    walk: &Walk,
+    round: Option<RoundCtx>,
     items: &mut Vec<Item>,
 ) {
     if !(*node).enabled {
         return;
     }
+    let (geom, bounds) = (walk.geom, &walk.bounds);
     let (x, y) = (x + (*node).x, y + (*node).y);
     match (*node).type_ {
         wlr::wlr_scene_node_type_WLR_SCENE_NODE_TREE => {
+            let round = match walk.rounded.get(&(node as usize)) {
+                Some(&(surface, w, h)) => Some(RoundCtx {
+                    surface,
+                    logical: Rect::new(x - geom.ox, y - geom.oy, w, h),
+                }),
+                None => round,
+            };
             let tree = node as *mut wlr::wlr_scene_tree;
             let head = ptr::addr_of_mut!((*tree).children);
             let mut link = (*head).next;
@@ -151,7 +205,7 @@ unsafe fn collect(
                 // Read the next link first: nothing here unlinks, but it
                 // costs nothing to be safe.
                 let next = (*link).next;
-                collect(server, node_from_link(link), x, y, geom, bounds, items);
+                collect(server, node_from_link(link), x, y, walk, round, items);
                 link = next;
             }
         }
@@ -202,6 +256,21 @@ unsafe fn collect(
                 (0.0, 0.0, f64::from(tex.width), f64::from(tex.height))
             };
             let alpha = (*sb).opacity;
+            // One of a rounded window's own surfaces — the root or a
+            // subsurface, never a popup, whose root is itself.
+            let rounding = round.and_then(|ctx| {
+                let ss = wlr::wlr_scene_surface_try_from_buffer(sb);
+                if ss.is_null()
+                    || wlr::wlr_surface_get_root_surface((*ss).surface) as *mut c_void
+                        != ctx.surface
+                {
+                    return None;
+                }
+                Some(Rounding {
+                    rect: geom.to_buffer(&ctx.logical),
+                    radius: server.config.corner_radius as f32 * geom.scale,
+                })
+            });
             // As the scene's `scene_node_opaque_region`: nothing hides below
             // a translucent node; an opaque texture hides its whole box;
             // otherwise the client's own opaque region does.
@@ -218,6 +287,24 @@ unsafe fn collect(
                 }
                 local.iter().map(|r| geom.to_buffer_inner(r)).collect()
             };
+            // A rounded window hides nothing outside its box or under its
+            // cut corners (a pixel's margin for the antialiasing).
+            let opaque = match rounding {
+                Some(Rounding { rect: b, radius }) => {
+                    let mut region = Region(opaque).intersect_rect(&b);
+                    let c = radius.ceil() as i32 + 1;
+                    for (cx, cy) in [
+                        (b.x, b.y),
+                        (b.x + b.w - c, b.y),
+                        (b.x, b.y + b.h - c),
+                        (b.x + b.w - c, b.y + b.h - c),
+                    ] {
+                        region.subtract_rect(&Rect::new(cx, cy, c, c));
+                    }
+                    region.0
+                }
+                None => opaque,
+            };
             // The buffer's own transform undone, then the output's.
             let tex_transform = transform.invert().compose(geom.out);
             items.push(Item {
@@ -229,6 +316,7 @@ unsafe fn collect(
                     alpha,
                     nearest: (*sb).filter_mode
                         == wlr::wlr_scale_filter_mode_WLR_SCALE_FILTER_NEAREST,
+                    round: rounding,
                 }),
                 dst,
                 opaque,
@@ -297,9 +385,15 @@ unsafe fn draw_into(
     };
     let bounds = Rect::new(0, 0, buf_w, buf_h);
 
+    let rounded = rounded_windows(server);
+    let walk = Walk {
+        geom: &geom,
+        bounds,
+        rounded: &rounded,
+    };
     let mut items = Vec::new();
     let root = ptr::addr_of_mut!((*server.scene).tree.node);
-    collect(server, root, 0, 0, &geom, &bounds, &mut items);
+    collect(server, root, 0, 0, &walk, None, &mut items);
 
     // Top-down: each item gets what damage is still uncovered, then covers
     // its opaque part for everything below.

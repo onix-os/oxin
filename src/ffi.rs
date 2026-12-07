@@ -464,31 +464,6 @@ extern "C" {
     // don't need to bindgen it.
     pub(crate) fn oxide_output_set_transform(output: *mut wlr::wlr_output, transform: u32);
 
-    // Rounded-corner GLES2 masking: a compositor-owned shader program,
-    // compiled once at startup, living for the process's lifetime (no
-    // destroy — see oxide_shim.h). NULL on failure — treat as "unavailable".
-    pub(crate) fn oxide_gles2_corner_program_create(
-        renderer: *mut wlr::wlr_renderer,
-    ) -> *mut c_void;
-    // Masks the toplevel's own scene buffers (root surface + subsurfaces, not
-    // popups) against one shared rounded-rect test. Cheap to call often —
-    // buffers clear of the corners, or already showing an up-to-date mask,
-    // are skipped — and a no-op while `scene_tree` is disabled. `pool_inout`
-    // is the caller's per-Toplevel corner_masks field (opaque, NULL
-    // initially), updated in place. Best-effort: returns false and leaves
-    // affected buffers' previous content in place on any failure.
-    pub(crate) fn oxide_toplevel_apply_corner_radius(
-        renderer: *mut wlr::wlr_renderer,
-        allocator: *mut wlr::wlr_allocator,
-        corner_program: *mut c_void,
-        scene_tree: *mut wlr::wlr_scene_tree,
-        xdg_toplevel: *mut wlr::wlr_xdg_toplevel,
-        radius: i32,
-        pool_inout: *mut *mut c_void,
-    ) -> bool;
-    pub(crate) fn oxide_corner_mask_pool_forget(pool: *mut c_void, surface: *mut c_void);
-    pub(crate) fn oxide_corner_mask_pool_destroy(pool: *mut c_void);
-
     // Window borders (shim/border.c): a frame just outside the window box,
     // following its rounded corners. Lazily built in `*border_inout`.
     pub(crate) fn oxide_toplevel_update_border(
@@ -511,10 +486,9 @@ extern "C" {
     ) -> *mut ShimListener;
     pub(crate) fn oxide_keyboard_focus_change_new_surface(event: *mut c_void) -> *mut c_void;
 
-    // Subsurface tracking for corner-radius masking (see gles2_corner.c's
-    // module comment): a subsurface can commit independently of its parent,
-    // so masking needs its own listener per subsurface rather than relying
-    // on the root's commit alone.
+    // Subsurface tracking: a subsurface can commit independently of its
+    // parent, and each commit resets its scene opacity, so the window's
+    // opacity needs a listener per subsurface, not just the root's commit.
     pub(crate) fn oxide_surface_add_new_subsurface(
         surface: *mut c_void,
         callback: ShimCallback,

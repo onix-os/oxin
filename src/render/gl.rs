@@ -2,7 +2,8 @@
 //! used is declared; libGLESv2 is already linked (see build.rs).
 //!
 //! The shaders are wlroots' own (`render/gles2/shaders`), so a frame drawn
-//! here matches one wlroots draws.
+//! here matches one wlroots draws — plus rounded corners for window
+//! textures, cut in the same draw (no extra pass, no copy).
 
 use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
@@ -50,6 +51,7 @@ extern "C" {
     fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint);
     fn glUniform1f(loc: GLint, v: f32);
     fn glUniform1i(loc: GLint, v: GLint);
+    fn glUniform2f(loc: GLint, a: f32, b: f32);
     fn glUniform4f(loc: GLint, a: f32, b: f32, c: f32, d: f32);
     fn glUniformMatrix3fv(loc: GLint, n: i32, transpose: u8, m: *const f32);
     fn glUseProgram(program: GLuint);
@@ -76,6 +78,27 @@ void main() {
 }
 ";
 
+/// The texture vertex shader also hands each fragment its position relative
+/// to the centre of the box being rounded, in buffer pixels. Measured from
+/// the centre and kept in a varying, never from `gl_FragCoord` (mediump in
+/// GLES2): where mediump is half-float, positions far from the origin lose
+/// whole pixels and the four arcs stop being mirror images.
+const TEX_VERT: &str = "
+uniform mat3 proj;
+uniform mat3 tex_proj;
+uniform vec4 round_frame;
+attribute vec2 pos;
+varying vec2 v_texcoord;
+varying vec2 v_round;
+
+void main() {
+	vec3 pos3 = vec3(pos, 1.0);
+	gl_Position = vec4(pos3 * proj, 1.0);
+	v_texcoord = (pos3 * tex_proj).xy;
+	v_round = round_frame.xy + pos * round_frame.zw;
+}
+";
+
 const PRECISION: &str = "
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -94,13 +117,35 @@ void main() {
 
 /// The texture shaders differ only in the sampler and in whether the
 /// texture's alpha counts; `{sampler}` and `{sample}` are filled in.
+///
+/// With `radius` above 0 the texture is cut to the rounded box of half-size
+/// `round_half`: anything outside the box (a client-drawn shadow) goes, the
+/// straight edges stay as sharp as the pixel grid they sit on, and only the
+/// arcs are antialiased — each pixel covered by as much of it as lies
+/// inside. Border corners (shim/border.c) reach under that arc, so no gap
+/// shows between the two.
 const TEX_FRAG: &str = "
 varying vec2 v_texcoord;
+varying vec2 v_round;
 uniform {sampler} tex;
 uniform float alpha;
+uniform vec2 round_half;
+uniform float radius;
 
 void main() {
-	gl_FragColor = {sample} * alpha;
+	vec4 color = {sample} * alpha;
+	if (radius > 0.0) {
+		vec2 p = abs(v_round);
+		if (p.x > round_half.x || p.y > round_half.y) {
+			color = vec4(0.0);
+		} else {
+			vec2 q = p - round_half + radius;
+			if (q.x > 0.0 && q.y > 0.0) {
+				color *= clamp(radius + 0.5 - length(q), 0.0, 1.0);
+			}
+		}
+	}
+	gl_FragColor = color;
 }
 ";
 
@@ -119,6 +164,9 @@ pub(crate) struct TexProgram {
     tex_proj: GLint,
     tex: GLint,
     alpha: GLint,
+    round_frame: GLint,
+    round_half: GLint,
+    radius: GLint,
     pos: GLuint,
 }
 
@@ -154,8 +202,8 @@ unsafe fn compile(kind: GLenum, src: &str) -> Result<GLuint, String> {
     Ok(shader)
 }
 
-unsafe fn link(frag: &str) -> Result<GLuint, String> {
-    let vert = compile(VERTEX_SHADER, COMMON_VERT)?;
+unsafe fn link(vert: &str, frag: &str) -> Result<GLuint, String> {
+    let vert = compile(VERTEX_SHADER, vert)?;
     let frag = match compile(FRAGMENT_SHADER, frag) {
         Ok(f) => f,
         Err(e) => {
@@ -203,13 +251,16 @@ unsafe fn tex_program(extension: &str, sampler: &str, sample: &str) -> Result<Te
             .replace("{sampler}", sampler)
             .replace("{sample}", sample)
     );
-    let program = link(&frag)?;
+    let program = link(TEX_VERT, &frag)?;
     Ok(TexProgram {
         program,
         proj: uniform(program, "proj"),
         tex_proj: uniform(program, "tex_proj"),
         tex: uniform(program, "tex"),
         alpha: uniform(program, "alpha"),
+        round_frame: uniform(program, "round_frame"),
+        round_half: uniform(program, "round_half"),
+        radius: uniform(program, "radius"),
         pos: attrib(program, "pos"),
     })
 }
@@ -218,7 +269,7 @@ impl Programs {
     /// Compile everything. Needs the renderer's EGL context current, which
     /// it is inside a render pass.
     pub(crate) unsafe fn new() -> Result<Programs, String> {
-        let quad = link(&format!("{PRECISION}{QUAD_FRAG}"))?;
+        let quad = link(COMMON_VERT, &format!("{PRECISION}{QUAD_FRAG}"))?;
         let quad = QuadProgram {
             program: quad,
             proj: uniform(quad, "proj"),
@@ -301,9 +352,16 @@ pub(crate) struct GlTexture {
     pub height: u32,
 }
 
+/// A window's rounded box, in buffer pixels, and its corner radius.
+#[derive(Clone, Copy)]
+pub(crate) struct Rounding {
+    pub rect: super::geom::Rect,
+    pub radius: f32,
+}
+
 /// How a texture is drawn: the part of it (`src`, texture pixels), where to
 /// (`dst`, buffer pixels), turned by `transform`, at `alpha`, `nearest`
-/// sampling or bilinear.
+/// sampling or bilinear, cut to `round` if it belongs to a rounded window.
 pub(crate) struct TextureDraw {
     pub tex: GlTexture,
     pub src: (f64, f64, f64, f64),
@@ -311,6 +369,7 @@ pub(crate) struct TextureDraw {
     pub transform: super::geom::Transform,
     pub alpha: f32,
     pub nearest: bool,
+    pub round: Option<Rounding>,
 }
 
 /// Draw a texture; false when it needs a program this driver lacks.
@@ -329,8 +388,9 @@ pub(crate) unsafe fn draw_texture(
         _ if tex.has_alpha => &programs.rgba,
         _ => &programs.rgbx,
     };
-    // An opaque texture at full alpha covers what is under it outright.
-    set_blend(tex.has_alpha || draw.alpha != 1.0);
+    // An opaque texture at full alpha covers what is under it outright —
+    // unless its corners are cut.
+    set_blend(tex.has_alpha || draw.alpha != 1.0 || draw.round.is_some());
     glUseProgram(p.program);
     glActiveTexture(TEXTURE0);
     glBindTexture(tex.target, tex.id);
@@ -355,6 +415,29 @@ pub(crate) unsafe fn draw_texture(
     );
     let tex_m = super::geom::tex_matrix(normalised, draw.transform);
     glUniformMatrix3fv(p.tex_proj, 1, 0, tex_m.as_ptr());
+    match draw.round {
+        Some(round) => {
+            let (cx, cy) = (
+                round.rect.x as f32 + round.rect.w as f32 / 2.0,
+                round.rect.y as f32 + round.rect.h as f32 / 2.0,
+            );
+            let d = &draw.dst;
+            glUniform4f(
+                p.round_frame,
+                d.x as f32 - cx,
+                d.y as f32 - cy,
+                d.w as f32,
+                d.h as f32,
+            );
+            glUniform2f(
+                p.round_half,
+                round.rect.w as f32 / 2.0,
+                round.rect.h as f32 / 2.0,
+            );
+            glUniform1f(p.radius, round.radius);
+        }
+        None => glUniform1f(p.radius, 0.0),
+    }
     draw_clipped(p.pos, &draw.dst, clips);
     glBindTexture(tex.target, 0);
     true

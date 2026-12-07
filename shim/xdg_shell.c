@@ -203,9 +203,9 @@ struct oxide_listener *oxide_xdg_add_commit(struct wlr_xdg_toplevel *toplevel,
     return signal_add(&toplevel->base->surface->events.commit, callback, userdata);
 }
 
-// A new wl_subsurface was added to `surface`'s current state. Used to track
-// corner-radius masking for subsurfaces independently of their parent's own
-// commits (see shim/gles2_corner.c's module comment) — `surface` is a
+// A new wl_subsurface was added to `surface`'s current state. Used to
+// reapply window opacity on subsurfaces' own commits, independently of their
+// parent's — `surface` is a
 // toplevel's own root surface the first time this fires, and recursively any
 // subsurface found, since a subsurface can itself have subsurfaces.
 struct oxide_listener *oxide_surface_add_new_subsurface(

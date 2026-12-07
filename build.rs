@@ -40,8 +40,8 @@ fn main() {
     let pixman = pkg_config::Config::new()
         .probe("pixman-1")
         .expect("pixman-1 not found via pkg-config");
-    // The corner-radius mask pass drives GLES2/EGL directly (wlroots' scene
-    // API has no shader-injection point), so we need both libraries too.
+    // 0xin's own renderer (src/render) draws with GLES2 directly; wlroots'
+    // GLES2 headers, which bindgen reads for it, include EGL's.
     let glesv2 = pkg_config::Config::new()
         .probe("glesv2")
         .expect("glesv2 not found via pkg-config");
@@ -151,7 +151,6 @@ fn main() {
         "shim/touch_multi.c",
         "shim/touch_events.c",
         "shim/text_input.c",
-        "shim/gles2_corner.c",
         "shim/border.c",
         "shim/config_watch.c",
         "shim/shortcuts_inhibit.c",
@@ -167,14 +166,12 @@ fn main() {
     // strict `--as-needed` linkers (Alpine/musl, and NixOS' cc wrapper) see the
     // library after the shim's xkb_* references instead of discarding the
     // earlier pkg-config link flag before those references appear. Same story
-    // for GLESv2/EGL, which the corner-radius mask pass (shim/gles2_corner.c)
-    // calls directly — and for pixman, which the same file calls to build the
-    // opaque region it hands back to the scene. libdrm is deliberately absent:
-    // the shim includes <drm_fourcc.h> for its format macros but calls no
-    // libdrm function, so it needs the header path, not the library.
+    // for GLESv2, which the Rust renderer (src/render) calls directly, and for
+    // pixman, whose regions it reads damage from. libdrm is deliberately
+    // absent: the shim includes <drm_fourcc.h> for its format macros but calls
+    // no libdrm function, so it needs the header path, not the library.
     println!("cargo:rustc-link-lib=xkbcommon");
     println!("cargo:rustc-link-lib=GLESv2");
-    println!("cargo:rustc-link-lib=EGL");
     println!("cargo:rustc-link-lib=pixman-1");
 
     // 4. Generate Rust bindings. We allowlist exactly the functions Rust calls

@@ -245,8 +245,8 @@ struct oxide_listener *oxide_xdg_add_commit(struct wlr_xdg_toplevel *toplevel,
 // A new wl_subsurface was added to `surface`'s current state — fires for a
 // toplevel's own root surface, and (register this again inside the callback)
 // recursively for any subsurface found, since a subsurface can itself have
-// subsurfaces. Used to track corner-radius masking independently of the
-// parent's own commits; see shim/gles2_corner.c's module comment.
+// subsurfaces. Used to reapply window opacity on each subsurface's own
+// commits, which wlroots resets independently of the parent's.
 struct oxide_listener *oxide_surface_add_new_subsurface(
         struct wlr_surface *surface, oxide_callback callback, void *userdata);
 // Calls `callback(userdata, subsurface)` once for every wl_subsurface already
@@ -532,51 +532,6 @@ struct wlr_output *oxide_output_power_set_mode_event_output(
 // True for ZWLR_OUTPUT_POWER_V1_MODE_ON, false for ...MODE_OFF.
 bool oxide_output_power_set_mode_event_is_on(
         struct wlr_output_power_v1_set_mode_event *event);
-
-// --- rounded-corner GLES2 masking --------------------------------------------
-//
-// wlroots' scene/render-pass API has no corner-radius primitive; this compiles
-// and owns a compositor-side GLES2 program used to mask a window's texture
-// into a compositor-owned buffer (see shim/gles2_corner.c and
-// src/toplevel.rs's handle_commit). Compiled once at startup; the opaque
-// handle is threaded through as `void *` the same way other wlroots handles
-// Rust never looks inside are (e.g. session-lock objects).
-
-// NULL on failure (shader compile/link error) — caller should treat that as
-// "corner-radius masking unavailable" rather than crash. Lives for the
-// process's lifetime, same as the renderer/allocator it's built from — 0xin
-// deliberately skips tearing down top-level wlroots globals on shutdown
-// (see main.rs), so there is no paired destroy function.
-void *oxide_gles2_corner_program_create(struct wlr_renderer *renderer);
-
-// Masks the `wlr_scene_buffer`s under `scene_tree` that belong to the
-// toplevel itself (its root surface and its subsurfaces — not its popups,
-// which share the tree) against one shared rounded-rect test, sized from
-// `xdg_toplevel`'s own geometry (its committed surface size as a fallback).
-// Each masked buffer gets its own swapchain, tracked by surface identity in
-// `*pool_inout` (an opaque `void*` — NULL initially; the caller owns
-// destroying it with `oxide_corner_mask_pool_destroy` below when the window
-// itself is destroyed).
-//
-// Safe and cheap to call often: buffers clear of every corner are skipped,
-// and so are buffers still showing an up-to-date mask — call it on the root
-// surface's commit, on every subsurface's own commit (a desynchronized
-// subsurface commits independently of the root), and whenever the window is
-// shown again. A no-op while `scene_tree` is disabled.
-//
-// Returns false (no-op) on any failure — masking is best-effort, never
-// fatal.
-bool oxide_toplevel_apply_corner_radius(struct wlr_renderer *renderer,
-        struct wlr_allocator *allocator, void *corner_program,
-        struct wlr_scene_tree *scene_tree, struct wlr_xdg_toplevel *xdg_toplevel,
-        int radius, void **pool_inout);
-// A toplevel is about to lose one subsurface: free that surface's mask
-// swapchain immediately (a no-op if it was never masked or `pool_ptr` is
-// NULL) rather than wait for the next full sweep to notice it's gone.
-void oxide_corner_mask_pool_forget(void *pool_ptr, struct wlr_surface *surface);
-// Free a per-toplevel mask pool (a no-op if NULL — the window was never
-// masked). Call on window destroy.
-void oxide_corner_mask_pool_destroy(void *pool_ptr);
 
 // Window border (shim/border.c): a `width`-pixel frame in color r,g,b just
 // outside `xdg_toplevel`'s window box, its corners rounded by `radius` to

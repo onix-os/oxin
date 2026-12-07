@@ -62,11 +62,8 @@ pub(crate) struct Server {
     pub(crate) cursor: *mut wlr::wlr_cursor,
     pub(crate) renderer: *mut wlr::wlr_renderer,
     pub(crate) allocator: *mut wlr::wlr_allocator,
-    /// Compositor-owned GLES2 program used to mask window corners (opaque —
-    /// see shim/gles2_corner.c); NULL if compilation failed at startup, in
-    /// which case corner-radius masking is silently unavailable.
-    pub(crate) corner_program: *mut c_void,
-    /// 0xin's own renderer, which draws output frames (`crate::render`).
+    /// 0xin's own renderer, which draws output frames (`crate::render`) —
+    /// and rounds window corners as it does.
     pub(crate) own_render: crate::render::OwnRenderer,
     /// Ordered scene trees for z-layering. Creation order is paint order
     /// (later = on top): the config background, then layer-shell background,
@@ -360,16 +357,11 @@ pub(crate) struct Toplevel {
     pub(crate) unmap_listener: *mut ShimListener,
     pub(crate) destroy_listener: *mut ShimListener,
     pub(crate) fullscreen_listener: *mut ShimListener,
-    /// Per-window pool of GPU buffer chains for corner-radius masking
-    /// (opaque — `struct oxide_corner_mask_pool*`, see shim/gles2_corner.c),
-    /// one entry per masked scene buffer (root surface, plus any
-    /// subsurface this window has). NULL until the first masked commit.
-    pub(crate) corner_masks: *mut c_void,
     /// Listens for new wl_subsurfaces on this window's own root surface —
-    /// each one gets its own commit/destroy listeners (`SubsurfaceWatch`)
-    /// so corner-radius masking can re-mask it on its own commit, since a
-    /// subsurface commits independently of the root when desynchronized
-    /// (see shim/gles2_corner.c's module comment).
+    /// each one gets its own commit/destroy listeners (`SubsurfaceWatch`):
+    /// wlroots resets a surface's scene opacity on every commit, and a
+    /// subsurface commits independently of the root when desynchronized, so
+    /// `window_opacity` is reapplied on each of their commits too.
     pub(crate) subsurface_listener: *mut ShimListener,
     pub(crate) subsurface_watches: Vec<*mut SubsurfaceWatch>,
     /// The window border (opaque — `struct oxide_border*`, see

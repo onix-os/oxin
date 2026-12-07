@@ -39,7 +39,6 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
         unmap_listener: ptr::null_mut(),
         destroy_listener: ptr::null_mut(),
         fullscreen_listener: ptr::null_mut(),
-        corner_masks: ptr::null_mut(),
         subsurface_listener: ptr::null_mut(),
         subsurface_watches: Vec::new(),
         border: ptr::null_mut(),
@@ -54,8 +53,9 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
     (*tl).destroy_listener = oxide_xdg_add_destroy(toplevel, handle_destroy, ud);
     (*tl).fullscreen_listener =
         oxide_xdg_add_request_fullscreen(toplevel, handle_request_fullscreen, ud);
-    // Corner-radius masking needs to re-mask on a subsurface's own commit,
-    // not just the root's (see shim/gles2_corner.c's module comment). Like
+    // Window opacity has to be reapplied on a subsurface's own commit, not
+    // just the root's: wlroots resets a surface's scene opacity whenever it
+    // commits, and a desynchronized subsurface commits on its own. Like
     // the commit listener above, this goes after the scene tree's own
     // listeners on the same signal — see reorder_listeners_after_scene_rebuild.
     // A client may also have added subsurfaces before giving the surface
@@ -67,8 +67,8 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
 
 /// A client added a wl_subsurface to a surface this toplevel already watches
 /// (the root the first time, or recursively a subsurface of a subsurface).
-/// Tracks it for corner-radius masking: its own commit re-runs the masking
-/// sweep, and its own destroy frees its mask swapchain immediately.
+/// Tracks it so its own commits reapply the window's opacity, and its own
+/// destroy drops the listeners.
 unsafe extern "C" fn handle_new_subsurface(userdata: *mut c_void, data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
     let surface = oxide_subsurface_surface(data);
@@ -103,9 +103,8 @@ unsafe extern "C" fn handle_new_subsurface(userdata: *mut c_void, data: *mut c_v
 
 /// A tracked subsurface committed — on its own, if the client desynchronized
 /// it, so the root's commit can't be relied on to cover it. On every commit
-/// wlroots also resets that surface's scene buffer: back to the client's own
-/// unmasked buffer, at full opacity. Re-apply both; the masking sweep only
-/// redoes the buffers that actually need it.
+/// wlroots also resets that surface's scene buffer to full opacity; reapply
+/// the window's.
 unsafe extern "C" fn handle_subsurface_commit(userdata: *mut c_void, _data: *mut c_void) {
     let watch = userdata as *mut SubsurfaceWatch;
     let tl = (*watch).tl;
@@ -113,9 +112,9 @@ unsafe extern "C" fn handle_subsurface_commit(userdata: *mut c_void, _data: *mut
 }
 
 /// Our commit and new_subsurface listeners must run *after* wlroots' own scene
-/// listeners on the same signals: wlroots' commit handler is what puts a
-/// surface's fresh client buffer into the scene, and masking has to replace
-/// it afterwards — run first, it would just be overwritten (a wl_signal runs
+/// listeners on the same signals: wlroots' commit handler is what resets a
+/// surface's scene buffer, and our opacity has to be set afterwards — run
+/// first, it would just be overwritten (a wl_signal runs
 /// its listeners in the order they were added). A new window gets that order
 /// for free, since handle_new_toplevel creates the scene tree before adding
 /// any listener. Rebuilding the scene tree (`handle_session_active`) adds
@@ -139,17 +138,13 @@ pub(crate) unsafe fn reorder_listeners_after_scene_rebuild(tl: *mut Toplevel) {
     }
 }
 
-/// A tracked subsurface was destroyed: drop its listeners and free its mask
-/// swapchain immediately, rather than leave it for the next full sweep.
+/// A tracked subsurface was destroyed: drop its listeners.
 unsafe extern "C" fn handle_subsurface_destroy(userdata: *mut c_void, _data: *mut c_void) {
     let watch = userdata as *mut SubsurfaceWatch;
     let tl = (*watch).tl;
     oxide_listener_remove((*watch).commit_listener);
     oxide_listener_remove((*watch).destroy_listener);
     oxide_listener_remove((*watch).new_subsurface_listener);
-    if !(*tl).corner_masks.is_null() {
-        oxide_corner_mask_pool_forget((*tl).corner_masks, (*watch).surface);
-    }
     (*tl).subsurface_watches.retain(|&w| w != watch);
     drop(Box::from_raw(watch));
 }
@@ -361,32 +356,17 @@ unsafe extern "C" fn handle_request_fullscreen(userdata: *mut c_void, _data: *mu
     set_fullscreen(server, tl, want);
 }
 
-/// Apply the configured opacity, corner radius and border to `tl`.
+/// Apply the configured opacity and border to `tl`. (Corners are rounded
+/// while each frame is drawn — `crate::render` — so there is nothing to do
+/// for them here.)
 ///
 /// Run on every commit of the window's root surface or any of its
-/// subsurfaces, because a new buffer or subsurface has neither opacity nor
-/// mask, and a new size moves the border; for every window when a config
-/// reload changes any of them — an idle window would otherwise keep the old
-/// look until it next redraws; and as a window is shown (`refresh`), since
-/// commits made while it was hidden weren't masked. Cheap when nothing
-/// changed: masking skips buffers that are already right, and the border
-/// only redraws its corners when their size or color changes.
+/// subsurfaces, because wlroots resets a committed surface's opacity, and a
+/// new size moves the border; for every window when a config reload changes
+/// either; and as a window is shown (`refresh`). Cheap when nothing changed:
+/// the border only redraws its corners when their size or color changes.
 pub(crate) unsafe fn apply_decorations(server: &Server, tl: *mut Toplevel) {
     oxide_scene_tree_set_opacity((*tl).scene_tree, server.config.window_opacity);
-    // Fullscreen windows are excluded: rounding a window's edges against the
-    // bare screen looks wrong, and skipping the extra GPU pass on exactly the
-    // "video playing, committing every frame" case is a real perf win too.
-    if server.config.corner_radius > 0 && !(*tl).fullscreen {
-        oxide_toplevel_apply_corner_radius(
-            server.renderer,
-            server.allocator,
-            server.corner_program,
-            (*tl).scene_tree,
-            (*tl).xdg_toplevel,
-            server.config.corner_radius,
-            &mut (*tl).corner_masks,
-        );
-    }
     apply_border(server, tl);
 }
 
@@ -402,12 +382,12 @@ pub(crate) unsafe fn apply_border(server: &Server, tl: *mut Toplevel) {
     if width == 0 && (*tl).border.is_null() {
         return; // never had one, so nothing to hide either
     }
-    // Rounded only when the window's own corners are: masking needs the
-    // GLES2 program, and a round border around square corners leaves gaps.
-    let radius = if server.corner_program.is_null() {
-        0
-    } else {
+    // Rounded only when the window's own corners are: only our renderer
+    // rounds them, and a round border around square corners leaves gaps.
+    let radius = if server.own_render.active() {
         cfg.corner_radius
+    } else {
+        0
     };
     let (r, g, b) = if server.focused_tl == tl {
         cfg.border_color_focused
@@ -694,7 +674,6 @@ unsafe extern "C" fn handle_destroy(userdata: *mut c_void, _data: *mut c_void) {
         oxide_listener_remove((*watch).new_subsurface_listener);
         drop(Box::from_raw(watch));
     }
-    oxide_corner_mask_pool_destroy((*tl).corner_masks);
     oxide_border_destroy((*tl).border);
     (*tl).border = ptr::null_mut();
     // Before remove_window: the focus it hands on to the next window would
