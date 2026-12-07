@@ -25,3 +25,23 @@ directly; types come along automatically and are opaque unless fully needed.
 
 Rule of thumb: if it needs a wlroots struct's *insides*, a C array literal, or the
 listener list, it goes in the shim; otherwise it stays in Rust.
+
+## The renderer (Stage 33, 2026-12)
+
+Frames are drawn by 0xin's own GLES2 renderer in Rust (`src/render/`), not by
+`wlr_scene_output_commit`. wlroots still owns the scene graph and its damage ring;
+the renderer walks the scene, culls what is hidden top-down (Hyprland's way), and
+draws straight into the output's buffer inside a wlroots render pass — so wlroots'
+swapchain, buffer-age damage, software cursors and output commit are reused.
+Rounded corners are cut in the window's own draw (`render/gl.rs`).
+
+This is the first place Rust reads wlroots struct *insides*: `build.rs` allowlists
+the scene/output/damage types with their real layouts, so the "structs live in C"
+rule above no longer holds for them. Two private `wlr_scene_buffer` fields are read
+(`texture`, `buffer_width/height`, for 0xin's own buffers once wlroots has drawn and
+released them) — a deliberate dependency on wlroots 0.19's layout.
+
+wlroots draws instead (via `oxide_scene_output_render`) when the renderer isn't
+GLES2, when a fullscreen window fills the output (keeps direct scanout), when
+`OXIN_RENDERER=wlroots`, or if our shaders fail to compile. The policy for further
+replacements: only the parts 0xin needs to do differently, not wlroots wholesale.

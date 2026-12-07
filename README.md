@@ -78,9 +78,10 @@ The split is deliberate:
   unsafe to model through FFI: the wlroots `wl_listener`/`wl_signal` glue (intrusive
   linked lists) and anything that needs to read wlroots struct fields directly. It
   exposes clean `(userdata, data)` callbacks to Rust.
-- **wlroots** is the C library doing the heavy lifting (DRM/KMS modesetting, the GLES2
-  renderer, libinput, the scene graph, protocol plumbing). We bind to it with
-  `bindgen` + the shim; we don't rewrite it.
+- **wlroots** is the C library doing the heavy lifting (DRM/KMS modesetting, libinput,
+  the scene graph, protocol plumbing). We bind to it with `bindgen` + the shim, and
+  only replace the parts 0xin needs to do differently: frames are drawn by 0xin's
+  own GLES2 renderer (`src/render`), which is what rounds window corners for free.
 
 In short: **wlroots = mechanism, 0xin = policy.** See
 [`notes/architecture.md`](notes/architecture.md) for the full division of labour.
@@ -530,17 +531,18 @@ layer-shell surfaces such as panels, Patin, and virtual keyboards are left
 fully opaque.
 
 `corner_radius` (pixels, `0` = disabled, the default) rounds tiled/floating
-window corners with real per-pixel masking — a compositor-owned GLES2 shader
-renders each window through a rounded-rect mask, so it looks correct over a
-wallpaper image, another window, or a reduced `window_opacity`, not just a
-flat background color. Fullscreen windows are unaffected. This costs a real
-extra GPU pass per commit of every masked window while enabled.
+window corners per pixel, so they look right over a wallpaper image, another
+window, or a reduced `window_opacity`, not just a flat background colour.
+Fullscreen windows, popups and bars are left square. The rounding happens while
+each frame is drawn, in the same pass that draws the window — the way Hyprland
+does it — so it costs next to nothing: no extra copy, no extra buffers.
 
-Because the mask is a GLES2 shader, it needs wlroots' **GLES2 renderer** —
-wlroots picks a renderer on its own, and on a Vulkan or pixman session
-`corner_radius` has no effect and says so once in the log. `WLR_RENDERER=gles2`
-forces it. See [Stage 26](docs/phases/stage-26-rounded-window-corners.md) for
-the full tradeoffs.
+0xin's renderer is GLES2, so rounding needs wlroots' **GLES2 renderer**. wlroots
+picks a renderer on its own; on a Vulkan or pixman session wlroots draws the
+frames instead and `corner_radius` has no effect (the log says which one is
+drawing). `WLR_RENDERER=gles2` forces GLES2, and `OXIN_RENDERER=wlroots` hands
+drawing back to wlroots for comparison. See
+[Stage 33](docs/phases/stage-33-own-renderer.md).
 
 `border_width` (pixels, `0` = none, the default) draws a frame around
 tiled and floating windows: `border_color_focused` on the window that has
@@ -601,6 +603,7 @@ reappear correctly.
 | `src/wallpaper.rs`        | Internal PNG/JPEG decoder + wlroots wallpaper buffers      |
 | `src/control.rs`          | Local runtime-control socket                               |
 | `src/reload.rs`, `src/config_watch.rs` | Live config reload, and the inotify watcher that triggers it on save |
+| `src/render/`             | 0xin's own GLES2 renderer: draws each output frame         |
 | `src/bin/0xinctl.rs`      | Runtime control command                                    |
 | `shim/oxide_shim.{c,h}` | Thin C shim: wlroots listener glue + struct access        |
 | `build.rs`, `wrapper.h`   | The FFI pipeline (pkg-config, wayland-scanner, cc, bindgen) |

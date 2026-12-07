@@ -43,3 +43,4 @@
 - [Stage 30 — Popups and Menus](phases/stage-30-popups.md)
 - [Stage 31 — Live Config Reload](phases/stage-31-live-reload.md)
 - [Stage 32 — Workspaces the Hyprland Way](phases/stage-32-hyprland-workspaces.md)
+- [Stage 33 — Our Own Renderer](phases/stage-33-own-renderer.md)

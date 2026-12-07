@@ -1,5 +1,9 @@
 # Stage 26 — Rounded Window Corners
 
+> **Superseded by [Stage 33](stage-33-own-renderer.md).** The per-commit mask
+> described here is gone: 0xin now draws frames itself and rounds corners in the
+> same pass. This page stays as the record of why the mask was needed.
+
 **What it is.** An opt-in `corner_radius` config value that rounds tiled and
 floating application windows' corners with real per-pixel masking — not an
 illusion.
