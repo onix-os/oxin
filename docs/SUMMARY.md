@@ -44,3 +44,4 @@
 - [Stage 31 — Live Config Reload](phases/stage-31-live-reload.md)
 - [Stage 32 — Workspaces the Hyprland Way](phases/stage-32-hyprland-workspaces.md)
 - [Stage 33 — Our Own Renderer](phases/stage-33-own-renderer.md)
+- [Stage 34 — All Rust](phases/stage-34-all-rust.md)
