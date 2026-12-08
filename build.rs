@@ -130,8 +130,6 @@ fn main() {
     //    so no single file covers more than one concern.
     let shim_files = [
         "shim/core.c",
-        "shim/xdg_shell.c",
-        "shim/layer_shell.c",
         "shim/keyboard_seat.c",
         "shim/pointer.c",
         "shim/pointer_gestures.c",

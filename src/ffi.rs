@@ -40,91 +40,8 @@ extern "C" {
         key_callback: KeyCallback,
         key_userdata: *mut c_void,
     );
-    pub(crate) fn oxide_xdg_shell_add_new_toplevel(
-        shell: *mut wlr::wlr_xdg_shell,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_xdg_shell_setup_popups(
-        shell: *mut wlr::wlr_xdg_shell,
-        layout: *mut wlr::wlr_output_layout,
-    );
-    pub(crate) fn oxide_scene_add_xdg_toplevel(
-        tree: *mut wlr::wlr_scene_tree,
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-    ) -> *mut wlr::wlr_scene_tree;
-    pub(crate) fn oxide_xdg_add_commit(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_xdg_initial_commit(toplevel: *mut wlr::wlr_xdg_toplevel) -> bool;
-    pub(crate) fn oxide_xdg_toplevel_set_tiled_all(toplevel: *mut wlr::wlr_xdg_toplevel);
-    pub(crate) fn oxide_xdg_toplevel_set_tiled_none(toplevel: *mut wlr::wlr_xdg_toplevel);
     // Float detection: dialog parent (NULL if none), app id (NULL if unset),
     // client-declared fixed size, and current geometry size (for centering).
-    pub(crate) fn oxide_xdg_toplevel_parent(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-    ) -> *mut wlr::wlr_xdg_toplevel;
-    pub(crate) fn oxide_xdg_toplevel_app_id(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-    ) -> *const std::os::raw::c_char;
-    pub(crate) fn oxide_xdg_toplevel_title(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-    ) -> *const std::os::raw::c_char;
-    pub(crate) fn oxide_xdg_toplevel_fixed_size(toplevel: *mut wlr::wlr_xdg_toplevel) -> bool;
-    pub(crate) fn oxide_xdg_toplevel_geometry(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-        width: *mut i32,
-        height: *mut i32,
-    );
-    pub(crate) fn oxide_xdg_toplevel_window_box(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-        width: *mut i32,
-        height: *mut i32,
-    ) -> bool;
-    pub(crate) fn oxide_listener_remove(listener: *mut ShimListener);
-    pub(crate) fn oxide_xdg_add_map(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_xdg_add_unmap(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_xdg_add_destroy(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_xdg_add_request_fullscreen(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_xdg_toplevel_requested_fullscreen(
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-    ) -> bool;
-    pub(crate) fn oxide_scene_tree_reparent(
-        tree: *mut wlr::wlr_scene_tree,
-        new_parent: *mut wlr::wlr_scene_tree,
-    );
-    pub(crate) fn oxide_scene_tree_raise_to_top(tree: *mut wlr::wlr_scene_tree);
-    pub(crate) fn oxide_scene_tree_set_position(tree: *mut wlr::wlr_scene_tree, x: i32, y: i32);
-    pub(crate) fn oxide_scene_tree_set_clip(
-        tree: *mut wlr::wlr_scene_tree,
-        width: i32,
-        height: i32,
-    );
-    pub(crate) fn oxide_scene_tree_set_enabled(tree: *mut wlr::wlr_scene_tree, enabled: bool);
-    pub(crate) fn oxide_scene_tree_set_opacity(tree: *mut wlr::wlr_scene_tree, opacity: f32);
-    pub(crate) fn oxide_scene_tree_destroy(tree: *mut wlr::wlr_scene_tree);
-    pub(crate) fn oxide_focus_toplevel(
-        seat: *mut wlr::wlr_seat,
-        toplevel: *mut wlr::wlr_xdg_toplevel,
-    );
     pub(crate) fn oxide_seat_create(
         display: *mut wlr::wl_display,
         name: *const c_char,
@@ -147,8 +64,8 @@ extern "C" {
         seat: *mut wlr::wlr_seat,
     ) -> *mut wlr::wlr_cursor;
     // Click-focus hook: the callback's `data` is the clicked root wlr_surface
-    // (opaque `*mut c_void` in Rust, matched by pointer identity against
-    // oxide_xdg_toplevel_surface). Registered separately from cursor setup
+    // (matched by pointer identity against `xdg_shell::surface`). Registered
+    // separately from cursor setup
     // because the Server userdata doesn't exist yet at that point.
     pub(crate) fn oxide_cursor_set_focus_callback(
         cursor: *mut wlr::wlr_cursor,
@@ -191,95 +108,15 @@ extern "C" {
     pub(crate) fn oxide_cursor_set_focus_follows_mouse(cursor: *mut wlr::wlr_cursor, on: bool);
     pub(crate) fn oxide_cursor_rebase(cursor: *mut wlr::wlr_cursor);
     pub(crate) fn oxide_cursor_set_locked(cursor: *mut wlr::wlr_cursor, locked: bool);
-    pub(crate) fn oxide_xdg_toplevel_surface(toplevel: *mut wlr::wlr_xdg_toplevel) -> *mut c_void;
 
     // Layer-shell (bars, panels, wallpaper). Layer surfaces and the scene
     // helper wrapping them stay opaque `*mut c_void` in Rust, same as the
     // background rect above — we only ever pass them back into these helpers.
-    pub(crate) fn oxide_layer_shell_add_new_surface(
-        shell: *mut wlr::wlr_layer_shell_v1,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_layer_surface_output(ls: *mut c_void) -> *mut wlr::wlr_output;
-    pub(crate) fn oxide_layer_surface_set_output(ls: *mut c_void, output: *mut wlr::wlr_output);
-    pub(crate) fn oxide_layer_surface_layer(ls: *mut c_void) -> u32;
-    pub(crate) fn oxide_layer_surface_initialized(ls: *mut c_void) -> bool;
-    pub(crate) fn oxide_layer_surface_commit_needs_rearrange(ls: *mut c_void) -> bool;
-    pub(crate) fn oxide_scene_layer_surface_create(
-        tree: *mut wlr::wlr_scene_tree,
-        ls: *mut c_void,
-    ) -> *mut c_void;
-    pub(crate) fn oxide_layer_surface_setup_popups(
-        scene_ls: *mut c_void,
-        popup_tree: *mut wlr::wlr_scene_tree,
-    );
-    pub(crate) fn oxide_scene_layer_surface_configure(
-        scene_ls: *mut c_void,
-        fx: i32,
-        fy: i32,
-        fw: i32,
-        fh: i32,
-        ux: *mut i32,
-        uy: *mut i32,
-        uw: *mut i32,
-        uh: *mut i32,
-    );
-    pub(crate) fn oxide_layer_surface_add_commit(
-        ls: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_layer_surface_add_map(
-        ls: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_layer_surface_add_unmap(
-        ls: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_layer_surface_add_destroy(
-        ls: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-
-    /// Fires on every keyboard focus change, whatever moved it; `data` is
-    /// the wlroots event (`oxide_keyboard_focus_change_new_surface`).
-    pub(crate) fn oxide_seat_add_keyboard_focus_change(
-        seat: *mut wlr::wlr_seat,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_keyboard_focus_change_new_surface(event: *mut c_void) -> *mut c_void;
 
     // Subsurface tracking: a subsurface can commit independently of its
     // parent, and each commit resets its scene opacity, so the window's
     // opacity needs a listener per subsurface, not just the root's commit.
-    pub(crate) fn oxide_surface_add_new_subsurface(
-        surface: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
     // Calls `callback(userdata, subsurface)` for each subsurface `surface`
     // already has (direct children only) — those whose new_subsurface fired
     // before a listener was added.
-    pub(crate) fn oxide_surface_for_each_subsurface(
-        surface: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    );
-    pub(crate) fn oxide_subsurface_surface(subsurface: *mut c_void) -> *mut c_void;
-    pub(crate) fn oxide_subsurface_add_destroy(
-        subsurface: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_surface_add_commit(
-        surface: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
 }

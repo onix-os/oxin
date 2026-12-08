@@ -75,8 +75,9 @@ The split is deliberate:
 - **Rust owns all policy** — the window list, tiling layout, workspaces, keybindings,
   config, and overall flow (`src/main.rs`, `src/config/`, `src/lua/`).
 - **A shrinking C shim** (`shim/`) still holds the wlroots glue for the parts not
-  yet moved to Rust: xdg-shell and layer-shell, keyboard, pointer and touch. Everything else talks to wlroots from Rust: `bindgen` gives it the real
-  struct layouts, and it listens to wlroots signals itself (`src/wl.rs`).
+  yet moved to Rust: keyboard, pointer and touch. Everything else talks to wlroots
+  from Rust: `bindgen` gives it the real struct layouts, and it listens to wlroots
+  signals itself (`src/wl.rs`).
 - **wlroots** is the C library doing the heavy lifting (DRM/KMS modesetting, libinput,
   the scene graph, protocol plumbing). We bind to it with `bindgen` + the shim, and
   only replace the parts 0xin needs to do differently: frames are drawn by 0xin's

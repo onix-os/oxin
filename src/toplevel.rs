@@ -8,7 +8,7 @@ use crate::tiling::{
     active_output, active_workspace, inset_for_border, predict_tile_rect, refresh, tree_track,
     tree_untrack, workspace_of,
 };
-use crate::wlr;
+use crate::{wl, wlr, xdg_shell};
 use std::ffi::CStr;
 use std::os::raw::c_void;
 use std::ptr;
@@ -20,7 +20,7 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
 
     // Give it a scene node, then track it in Rust. We don't add it to the
     // layout yet — that happens on map, when it actually has content.
-    let scene_tree = oxide_scene_add_xdg_toplevel((*server).tree_normal, toplevel);
+    let scene_tree = xdg_shell::add_toplevel_tree((*server).tree_normal, toplevel);
     let tl = Box::into_raw(Box::new(Toplevel {
         server,
         xdg_toplevel: toplevel,
@@ -47,12 +47,20 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
     // Listen for its lifecycle so Rust can keep the window list current. We keep
     // the listener handles to unregister them on destroy.
     let ud = tl as *mut c_void;
-    (*tl).commit_listener = oxide_xdg_add_commit(toplevel, handle_commit, ud);
-    (*tl).map_listener = oxide_xdg_add_map(toplevel, handle_map, ud);
-    (*tl).unmap_listener = oxide_xdg_add_unmap(toplevel, handle_unmap, ud);
-    (*tl).destroy_listener = oxide_xdg_add_destroy(toplevel, handle_destroy, ud);
-    (*tl).fullscreen_listener =
-        oxide_xdg_add_request_fullscreen(toplevel, handle_request_fullscreen, ud);
+    let root = xdg_shell::surface(toplevel);
+    // Every commit: handle_commit answers the first one with a configure of
+    // the window's predicted tile size, so its first frame is already right.
+    (*tl).commit_listener = wl::listen(&mut (*root).events.commit, handle_commit, ud);
+    (*tl).map_listener = wl::listen(&mut (*root).events.map, handle_map, ud);
+    (*tl).unmap_listener = wl::listen(&mut (*root).events.unmap, handle_unmap, ud);
+    (*tl).destroy_listener = wl::listen(&mut (*toplevel).events.destroy, handle_destroy, ud);
+    // Entering *or* leaving fullscreen; every request must be answered with
+    // a configure.
+    (*tl).fullscreen_listener = wl::listen(
+        &mut (*toplevel).events.request_fullscreen,
+        handle_request_fullscreen,
+        ud,
+    );
     // Window opacity has to be reapplied on a subsurface's own commit, not
     // just the root's: wlroots resets a surface's scene opacity whenever it
     // commits, and a desynchronized subsurface commits on its own. Like
@@ -60,9 +68,14 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
     // listeners on the same signal — see reorder_listeners_after_scene_rebuild.
     // A client may also have added subsurfaces before giving the surface
     // this role; those are picked up by walking what's already there.
-    let root = oxide_xdg_toplevel_surface(toplevel);
-    (*tl).subsurface_listener = oxide_surface_add_new_subsurface(root, handle_new_subsurface, ud);
-    oxide_surface_for_each_subsurface(root, handle_new_subsurface, ud);
+    (*tl).subsurface_listener = wl::listen(
+        &mut (*root).events.new_subsurface,
+        handle_new_subsurface,
+        ud,
+    );
+    for subsurface in xdg_shell::subsurfaces(root) {
+        handle_new_subsurface(ud, subsurface as *mut c_void);
+    }
 }
 
 /// A client added a wl_subsurface to a surface this toplevel already watches
@@ -71,7 +84,8 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
 /// destroy drops the listeners.
 unsafe extern "C" fn handle_new_subsurface(userdata: *mut c_void, data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
-    let surface = oxide_subsurface_surface(data);
+    let subsurface = data as *mut wlr::wlr_subsurface;
+    let surface = (*subsurface).surface;
     // Reachable twice — through new_subsurface and through the walk of
     // already-present subsurfaces — so make the second arrival a no-op.
     if (*tl)
@@ -89,16 +103,23 @@ unsafe extern "C" fn handle_new_subsurface(userdata: *mut c_void, data: *mut c_v
         new_subsurface_listener: ptr::null_mut(),
     }));
     let wd = watch as *mut c_void;
-    (*watch).commit_listener = oxide_surface_add_commit(surface, handle_subsurface_commit, wd);
-    (*watch).destroy_listener = oxide_subsurface_add_destroy(data, handle_subsurface_destroy, wd);
+    let events = &mut (*surface).events;
+    (*watch).commit_listener = wl::listen(&mut events.commit, handle_subsurface_commit, wd);
+    (*watch).destroy_listener = wl::listen(
+        &mut (*subsurface).events.destroy,
+        handle_subsurface_destroy,
+        wd,
+    );
     (*watch).new_subsurface_listener =
-        oxide_surface_add_new_subsurface(surface, handle_new_subsurface, userdata);
+        wl::listen(&mut events.new_subsurface, handle_new_subsurface, userdata);
     (*tl).subsurface_watches.push(watch);
     // Its own children that were added before the listener above existed
     // (wlroots emits new_subsurface once per subsurface, on its parent's
     // first commit after creation — a whole hierarchy built before one root
     // commit announces the deeper levels before this one).
-    oxide_surface_for_each_subsurface(surface, handle_new_subsurface, userdata);
+    for child in xdg_shell::subsurfaces(surface) {
+        handle_new_subsurface(userdata, child as *mut c_void);
+    }
 }
 
 /// A tracked subsurface committed — on its own, if the client desynchronized
@@ -122,19 +143,23 @@ unsafe extern "C" fn handle_subsurface_commit(userdata: *mut c_void, _data: *mut
 /// ours back to the end.
 pub(crate) unsafe fn reorder_listeners_after_scene_rebuild(tl: *mut Toplevel) {
     let ud = tl as *mut c_void;
-    oxide_listener_remove((*tl).commit_listener);
-    (*tl).commit_listener = oxide_xdg_add_commit((*tl).xdg_toplevel, handle_commit, ud);
-    let root = oxide_xdg_toplevel_surface((*tl).xdg_toplevel);
-    oxide_listener_remove((*tl).subsurface_listener);
-    (*tl).subsurface_listener = oxide_surface_add_new_subsurface(root, handle_new_subsurface, ud);
+    let root = xdg_shell::surface((*tl).xdg_toplevel);
+    wl::remove((*tl).commit_listener);
+    (*tl).commit_listener = wl::listen(&mut (*root).events.commit, handle_commit, ud);
+    wl::remove((*tl).subsurface_listener);
+    (*tl).subsurface_listener = wl::listen(
+        &mut (*root).events.new_subsurface,
+        handle_new_subsurface,
+        ud,
+    );
     for &watch in &(*tl).subsurface_watches {
         let wd = watch as *mut c_void;
-        oxide_listener_remove((*watch).commit_listener);
-        (*watch).commit_listener =
-            oxide_surface_add_commit((*watch).surface, handle_subsurface_commit, wd);
-        oxide_listener_remove((*watch).new_subsurface_listener);
+        let events = &mut (*(*watch).surface).events;
+        wl::remove((*watch).commit_listener);
+        (*watch).commit_listener = wl::listen(&mut events.commit, handle_subsurface_commit, wd);
+        wl::remove((*watch).new_subsurface_listener);
         (*watch).new_subsurface_listener =
-            oxide_surface_add_new_subsurface((*watch).surface, handle_new_subsurface, ud);
+            wl::listen(&mut events.new_subsurface, handle_new_subsurface, ud);
     }
 }
 
@@ -142,9 +167,9 @@ pub(crate) unsafe fn reorder_listeners_after_scene_rebuild(tl: *mut Toplevel) {
 unsafe extern "C" fn handle_subsurface_destroy(userdata: *mut c_void, _data: *mut c_void) {
     let watch = userdata as *mut SubsurfaceWatch;
     let tl = (*watch).tl;
-    oxide_listener_remove((*watch).commit_listener);
-    oxide_listener_remove((*watch).destroy_listener);
-    oxide_listener_remove((*watch).new_subsurface_listener);
+    wl::remove((*watch).commit_listener);
+    wl::remove((*watch).destroy_listener);
+    wl::remove((*watch).new_subsurface_listener);
     (*tl).subsurface_watches.retain(|&w| w != watch);
     drop(Box::from_raw(watch));
 }
@@ -174,7 +199,7 @@ pub(crate) unsafe fn set_fullscreen(server: &mut Server, tl: *mut Toplevel, on: 
         (false, true) => server.tree_floating,
         (false, false) => server.tree_normal,
     };
-    oxide_scene_tree_reparent((*tl).scene_tree, tree);
+    crate::scene::reparent_tree((*tl).scene_tree, tree);
     if !on && !(*tl).floating {
         if let Some(a) = ws_idx {
             tree_track(&mut server.workspaces[a], tl);
@@ -242,16 +267,16 @@ pub(crate) unsafe fn set_floating(server: &mut Server, tl: *mut Toplevel, on: bo
         } else {
             server.tree_normal
         };
-        oxide_scene_tree_reparent((*tl).scene_tree, tree);
+        crate::scene::reparent_tree((*tl).scene_tree, tree);
     }
     if on {
         // The configured default floating size, centered — not the size it
         // happened to have as a tile.
-        oxide_xdg_toplevel_set_tiled_none((*tl).xdg_toplevel);
+        crate::xdg_shell::set_tiled((*tl).xdg_toplevel, false);
         let (w, h) = float_default_size(server);
         place_floating(server, tl, w, h);
     } else {
-        oxide_xdg_toplevel_set_tiled_all((*tl).xdg_toplevel);
+        crate::xdg_shell::set_tiled((*tl).xdg_toplevel, true);
         if !(*tl).fullscreen {
             if let Some(a) = ws_idx {
                 tree_track(&mut server.workspaces[a], tl);
@@ -294,9 +319,9 @@ pub(crate) unsafe fn place_floating_at(
         ScratchpadPosition::Center => (o.uy + (o.uh - h) / 2).max(o.uy + bw),
         ScratchpadPosition::Top => o.uy + bw,
     };
-    oxide_scene_tree_set_position((*tl).scene_tree, x, y);
+    crate::scene::set_tree_position((*tl).scene_tree, x, y);
     wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
-    oxide_scene_tree_set_clip((*tl).scene_tree, 0, 0);
+    crate::scene::set_tree_clip((*tl).scene_tree, 0, 0);
     ((*tl).x, (*tl).y, (*tl).w, (*tl).h) = (x, y, w, h);
 }
 
@@ -331,8 +356,8 @@ pub(crate) unsafe fn clamp_floating(
 /// Checked on the initial commit (the first configure already differs) and
 /// re-checked on map for a late-set parent.
 unsafe fn floats_naturally(tl: *mut Toplevel) -> bool {
-    !oxide_xdg_toplevel_parent((*tl).xdg_toplevel).is_null()
-        || oxide_xdg_toplevel_fixed_size((*tl).xdg_toplevel)
+    !crate::xdg_shell::parent((*tl).xdg_toplevel).is_null()
+        || crate::xdg_shell::fixed_size((*tl).xdg_toplevel)
 }
 
 /// The configured default floating size (`float_size`, percentages) applied
@@ -352,7 +377,7 @@ unsafe fn float_default_size(server: &Server) -> (i32, i32) {
 unsafe extern "C" fn handle_request_fullscreen(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
     let server = &mut *(*tl).server;
-    let want = oxide_xdg_toplevel_requested_fullscreen((*tl).xdg_toplevel);
+    let want = crate::xdg_shell::requested_fullscreen((*tl).xdg_toplevel);
     set_fullscreen(server, tl, want);
 }
 
@@ -366,7 +391,7 @@ unsafe extern "C" fn handle_request_fullscreen(userdata: *mut c_void, _data: *mu
 /// either; and as a window is shown (`refresh`). Cheap when nothing changed:
 /// the border only redraws its corners when their size or color changes.
 pub(crate) unsafe fn apply_decorations(server: &Server, tl: *mut Toplevel) {
-    oxide_scene_tree_set_opacity((*tl).scene_tree, server.config.window_opacity);
+    crate::scene::set_tree_opacity((*tl).scene_tree, server.config.window_opacity);
     apply_border(server, tl);
 }
 
@@ -413,7 +438,7 @@ pub(crate) unsafe extern "C" fn handle_keyboard_focus_change(
     data: *mut c_void,
 ) {
     let server = &mut *(userdata as *mut Server);
-    let surface = oxide_keyboard_focus_change_new_surface(data);
+    let surface = (*(data as *mut wlr::wlr_seat_keyboard_focus_change_event)).new_surface;
     let now = if surface.is_null() {
         ptr::null_mut()
     } else {
@@ -435,13 +460,13 @@ pub(crate) unsafe extern "C" fn handle_keyboard_focus_change(
 /// The toplevel whose root surface is `surface`, if we track one.
 pub(crate) unsafe fn toplevel_from_surface(
     server: &Server,
-    surface: *mut c_void,
+    surface: *mut wlr::wlr_surface,
 ) -> Option<*mut Toplevel> {
     server
         .workspaces
         .values()
         .flat_map(|ws| ws.windows.iter().copied())
-        .find(|&tl| oxide_xdg_toplevel_surface((*tl).xdg_toplevel) == surface)
+        .find(|&tl| crate::xdg_shell::surface((*tl).xdg_toplevel) == surface)
 }
 
 /// Every surface commit; only the client's very first one matters here. That
@@ -465,17 +490,15 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     // The layout pass rechecked the pointer before clients redrew at their new
     // size; a cursor near a tile edge could have hit the old one. Look again
     // once this window really has. A Mod+drag owns the cursor until it ends.
-    let mut size = (0, 0);
-    if oxide_xdg_toplevel_window_box((*tl).xdg_toplevel, &mut size.0, &mut size.1)
-        && size != (*tl).committed_size
-    {
+    let size = xdg_shell::window_box((*tl).xdg_toplevel);
+    if let Some(size) = size.filter(|&size| size != (*tl).committed_size) {
         (*tl).committed_size = size;
         if server.grab == GrabMode::None {
             oxide_cursor_rebase(server.cursor);
         }
     }
 
-    if !oxide_xdg_initial_commit((*tl).xdg_toplevel) {
+    if !crate::xdg_shell::initial_commit((*tl).xdg_toplevel) {
         return;
     }
 
@@ -513,7 +536,7 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     // Tiled state makes the size binding: without it this configure has
     // floating semantics, and clients with a remembered size (Firefox) may
     // use that instead of what we send.
-    oxide_xdg_toplevel_set_tiled_all((*tl).xdg_toplevel);
+    crate::xdg_shell::set_tiled((*tl).xdg_toplevel, true);
     wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
     println!("0xin: new window — initial configure {w}x{h}");
 }
@@ -525,7 +548,7 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     let server = &mut *(*tl).server;
     // Mapping is a final backstop after the client has attached its initial
     // buffer. Commits keep this updated for later buffer/subsurface changes.
-    oxide_scene_tree_set_opacity((*tl).scene_tree, server.config.window_opacity);
+    crate::scene::set_tree_opacity((*tl).scene_tree, server.config.window_opacity);
     if server.outputs.is_empty() {
         return; // no monitor to place it on yet
     }
@@ -538,7 +561,7 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
             .scratchpad_spawning
             .retain(|(name, _)| *name != spec.name);
         (*tl).floating = true;
-        oxide_scene_tree_reparent((*tl).scene_tree, server.tree_floating);
+        crate::scene::reparent_tree((*tl).scene_tree, server.tree_floating);
         crate::scratchpad::place(server, tl, spec);
     }
     // Backstop for clients that set their dialog parent (or committed their
@@ -549,9 +572,8 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     if (*tl).floating && scratchpad.is_none() {
         // Center it at the natural size the client just committed, above
         // the tiled windows.
-        oxide_scene_tree_reparent((*tl).scene_tree, server.tree_floating);
-        let (mut w, mut h) = (0, 0);
-        oxide_xdg_toplevel_geometry((*tl).xdg_toplevel, &mut w, &mut h);
+        crate::scene::reparent_tree((*tl).scene_tree, server.tree_floating);
+        let (w, h) = xdg_shell::geometry((*tl).xdg_toplevel);
         place_floating(server, tl, w, h);
     }
     let mut a = active_workspace(server);
@@ -567,9 +589,8 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
         if let Some(float) = rule.float {
             (*tl).floating = float;
             if float {
-                oxide_scene_tree_reparent((*tl).scene_tree, server.tree_floating);
-                let (mut w, mut h) = (0, 0);
-                oxide_xdg_toplevel_geometry((*tl).xdg_toplevel, &mut w, &mut h);
+                crate::scene::reparent_tree((*tl).scene_tree, server.tree_floating);
+                let (w, h) = xdg_shell::geometry((*tl).xdg_toplevel);
                 place_floating(server, tl, w, h);
             }
         }
@@ -617,7 +638,7 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     );
     // A client may request fullscreen before it maps (e.g. launched with
     // --fullscreen); the request struct is meant to be checked on map.
-    if oxide_xdg_toplevel_requested_fullscreen((*tl).xdg_toplevel) {
+    if crate::xdg_shell::requested_fullscreen((*tl).xdg_toplevel) {
         set_fullscreen(server, tl, true);
     }
 }
@@ -656,20 +677,20 @@ unsafe extern "C" fn handle_destroy(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
     let server = &mut *(*tl).server;
     // Remove every listener we put on this window before wlroots frees it.
-    oxide_listener_remove((*tl).commit_listener);
-    oxide_listener_remove((*tl).map_listener);
-    oxide_listener_remove((*tl).unmap_listener);
-    oxide_listener_remove((*tl).destroy_listener);
-    oxide_listener_remove((*tl).fullscreen_listener);
-    oxide_listener_remove((*tl).subsurface_listener);
+    wl::remove((*tl).commit_listener);
+    wl::remove((*tl).map_listener);
+    wl::remove((*tl).unmap_listener);
+    wl::remove((*tl).destroy_listener);
+    wl::remove((*tl).fullscreen_listener);
+    wl::remove((*tl).subsurface_listener);
     // Each tracked subsurface's own 3 listeners, freeing its box — done here
     // rather than relying on each subsurface's own destroy to fire first
     // (wlroots tears down a surface's subsurfaces along with it, in an order
     // this code should not depend on).
     for watch in (*tl).subsurface_watches.drain(..) {
-        oxide_listener_remove((*watch).commit_listener);
-        oxide_listener_remove((*watch).destroy_listener);
-        oxide_listener_remove((*watch).new_subsurface_listener);
+        wl::remove((*watch).commit_listener);
+        wl::remove((*watch).destroy_listener);
+        wl::remove((*watch).new_subsurface_listener);
         drop(Box::from_raw(watch));
     }
     crate::border::destroy((*tl).border);
@@ -711,8 +732,8 @@ unsafe fn window_record(tl: *mut Toplevel, workspace: usize) -> crate::lua::even
         (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
     };
     crate::lua::events::WindowRecord {
-        app_id: text(oxide_xdg_toplevel_app_id((*tl).xdg_toplevel)),
-        title: text(oxide_xdg_toplevel_title((*tl).xdg_toplevel)),
+        app_id: text(crate::xdg_shell::app_id((*tl).xdg_toplevel)),
+        title: text(crate::xdg_shell::title((*tl).xdg_toplevel)),
         // 1-based, matching how a config numbers workspaces everywhere else.
         workspace: workspace as i64 + 1,
         floating: (*tl).floating,

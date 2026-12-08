@@ -30,7 +30,7 @@ pub(crate) unsafe fn focus_index(server: &mut Server, idx: usize) {
     }
     let i = idx % len;
     server.workspaces[a].focused = i;
-    oxide_focus_toplevel(server.seat, (*server.workspaces[a].windows[i]).xdg_toplevel);
+    crate::seat::focus_toplevel(server.seat, (*server.workspaces[a].windows[i]).xdg_toplevel);
 }
 
 /// Ask the focused window of the focused output's workspace to close.
@@ -61,7 +61,7 @@ unsafe fn nudge_floating(server: &mut Server, tl: *mut Toplevel, dir: Direction)
         Direction::Down => y += NUDGE_STEP,
     }
     let (x, y) = clamp_floating(server, tl, x, y);
-    oxide_scene_tree_set_position((*tl).scene_tree, x, y);
+    crate::scene::set_tree_position((*tl).scene_tree, x, y);
     ((*tl).x, (*tl).y) = (x, y);
 }
 

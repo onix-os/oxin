@@ -21,10 +21,7 @@ use std::ffi::CStr;
 use std::time::{Duration, Instant};
 
 use crate::config::ScratchpadConfig;
-use crate::ffi::{
-    oxide_scene_tree_raise_to_top, oxide_scene_tree_reparent, oxide_scene_tree_set_enabled,
-    oxide_xdg_toplevel_app_id, oxide_xdg_toplevel_parent,
-};
+
 use crate::keybindings::focus_index;
 use crate::state::{Server, Toplevel};
 use crate::tiling::{active_output, active_workspace, refresh};
@@ -128,7 +125,7 @@ pub(crate) unsafe fn toggle(server: &mut Server, name: &str) -> Result<(), Strin
         Step::Focus => {
             let a = active_workspace(server);
             if let Some(i) = server.workspaces[a].windows.iter().position(|&w| w == tl) {
-                oxide_scene_tree_raise_to_top((*tl).scene_tree);
+                crate::scene::raise_tree_to_top((*tl).scene_tree);
                 focus_index(server, i);
             }
         }
@@ -174,8 +171,8 @@ unsafe fn make_plain_floating(server: &mut Server, tl: *mut Toplevel) {
 /// its spec, on top, and focused.
 unsafe fn attach_here(server: &mut Server, tl: *mut Toplevel, spec: &ScratchpadConfig) {
     (*tl).floating = true;
-    oxide_scene_tree_reparent((*tl).scene_tree, server.tree_floating);
-    oxide_scene_tree_raise_to_top((*tl).scene_tree);
+    crate::scene::reparent_tree((*tl).scene_tree, server.tree_floating);
+    crate::scene::raise_tree_to_top((*tl).scene_tree);
     place(server, tl, spec);
     let a = active_workspace(server);
     server.workspaces[a].windows.push(tl);
@@ -190,7 +187,7 @@ unsafe fn hide(server: &mut Server, tl: *mut Toplevel) {
     make_plain_floating(server, tl);
     detach(server, tl);
     // Nothing else will: refresh() only touches windows on a workspace.
-    oxide_scene_tree_set_enabled((*tl).scene_tree, false);
+    crate::scene::set_tree_enabled((*tl).scene_tree, false);
     server.scratchpad_hidden.push(tl);
     refresh(server);
     // Keys go back to what is under it rather than to a hidden window.
@@ -230,10 +227,10 @@ pub(crate) unsafe fn claim(server: &Server, tl: *mut Toplevel) -> Option<Scratch
     if let Some(name) = &(*tl).scratchpad {
         return server.config.scratchpad(name).cloned();
     }
-    if !oxide_xdg_toplevel_parent((*tl).xdg_toplevel).is_null() {
+    if !crate::xdg_shell::parent((*tl).xdg_toplevel).is_null() {
         return None;
     }
-    let app_id = oxide_xdg_toplevel_app_id((*tl).xdg_toplevel);
+    let app_id = crate::xdg_shell::app_id((*tl).xdg_toplevel);
     if app_id.is_null() {
         return None;
     }
@@ -280,7 +277,7 @@ pub(crate) unsafe fn forget_undefined(server: &mut Server) {
         eprintln!("0xin: reload: scratchpad {name:?} is gone; showing its window");
         server.scratchpad_hidden.retain(|&w| w != tl);
         (*tl).floating = true;
-        oxide_scene_tree_reparent((*tl).scene_tree, server.tree_floating);
+        crate::scene::reparent_tree((*tl).scene_tree, server.tree_floating);
         crate::toplevel::place_floating_at(
             server,
             tl,

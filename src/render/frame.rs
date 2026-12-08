@@ -9,12 +9,11 @@
 
 use std::collections::HashMap;
 use std::mem::{offset_of, MaybeUninit};
-use std::os::raw::c_void;
 use std::ptr;
 
 use super::geom::{box_transform, scale_box, scale_box_inner, Rect, Region, Transform};
 use super::gl::{self, GlTexture, Rounding, TextureDraw};
-use crate::ffi::{oxide_xdg_toplevel_surface, oxide_xdg_toplevel_window_box};
+
 use crate::state::Server;
 use crate::wlr;
 
@@ -71,13 +70,13 @@ impl OutputGeom {
 
 /// A window to round: its root surface and its window box size, keyed by
 /// its scene tree (whose position is the box's top-left).
-type RoundedWindows = HashMap<usize, (*mut c_void, i32, i32)>;
+type RoundedWindows = HashMap<usize, (*mut wlr::wlr_surface, i32, i32)>;
 
 /// Inside a rounded window's scene tree: its root surface, and its box in
 /// output-relative logical pixels.
 #[derive(Clone, Copy)]
 struct RoundCtx {
-    surface: *mut c_void,
+    surface: *mut wlr::wlr_surface,
     logical: Rect,
 }
 
@@ -94,9 +93,8 @@ unsafe fn rounded_windows(server: &Server) -> RoundedWindows {
             if (*tl).fullscreen {
                 continue;
             }
-            let (mut w, mut h) = (0, 0);
-            if oxide_xdg_toplevel_window_box((*tl).xdg_toplevel, &mut w, &mut h) {
-                let surface = oxide_xdg_toplevel_surface((*tl).xdg_toplevel);
+            if let Some((w, h)) = crate::xdg_shell::window_box((*tl).xdg_toplevel) {
+                let surface = crate::xdg_shell::surface((*tl).xdg_toplevel);
                 windows.insert((*tl).scene_tree as usize, (surface, w, h));
             }
         }
@@ -260,10 +258,7 @@ unsafe fn collect(
             // subsurface, never a popup, whose root is itself.
             let rounding = round.and_then(|ctx| {
                 let ss = wlr::wlr_scene_surface_try_from_buffer(sb);
-                if ss.is_null()
-                    || wlr::wlr_surface_get_root_surface((*ss).surface) as *mut c_void
-                        != ctx.surface
-                {
+                if ss.is_null() || wlr::wlr_surface_get_root_surface((*ss).surface) != ctx.surface {
                     return None;
                 }
                 Some(Rounding {

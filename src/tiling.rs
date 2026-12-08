@@ -25,7 +25,7 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
                     Some(solo_tl) => tl == solo_tl || (*tl).fullscreen,
                     None => true,
                 };
-            oxide_scene_tree_set_enabled((*tl).scene_tree, visible);
+            crate::scene::set_tree_enabled((*tl).scene_tree, visible);
             // Commits made while hidden left the client's own, unmasked
             // buffers in the scene (masking skips hidden trees), and a
             // rebuilt scene tree starts without opacity or masks — catch up
@@ -45,10 +45,10 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
         }
 
         let place = |tl: *mut Toplevel, x: i32, y: i32, w: i32, h: i32| {
-            oxide_scene_tree_set_position((*tl).scene_tree, x, y);
+            crate::scene::set_tree_position((*tl).scene_tree, x, y);
             wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
             // TEMP TEST: disabled to check if clip is cropping Firefox's content.
-            // oxide_scene_tree_set_clip((*tl).scene_tree, w, h);
+            // crate::scene::set_tree_clip((*tl).scene_tree, w, h);
             (*tl).x = x;
             (*tl).y = y;
             (*tl).w = w;
@@ -71,7 +71,7 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
             .iter()
             .filter(|&&tl| (*tl).floating && !(*tl).fullscreen)
         {
-            oxide_scene_tree_set_position((*tl).scene_tree, (*tl).x, (*tl).y);
+            crate::scene::set_tree_position((*tl).scene_tree, (*tl).x, (*tl).y);
         }
 
         if let Some(solo_tl) = ws.solo {
@@ -260,15 +260,19 @@ pub(crate) unsafe fn spatial_neighbor(
 /// any layer-surface commit/map/unmap/destroy on that output.
 pub(crate) unsafe fn arrange_layers(server: &mut Server, output_idx: usize) {
     let o = &server.outputs[output_idx];
-    let (fx, fy, fw, fh) = (o.x, o.y, o.w, o.h);
+    let full = wlr::wlr_box {
+        x: o.x,
+        y: o.y,
+        width: o.w,
+        height: o.h,
+    };
     let wlr_output = o.wlr_output;
-    let (mut ux, mut uy, mut uw, mut uh) = (fx, fy, fw, fh);
+    let mut usable = full;
 
     for layer in 0u32..=3 {
         for &ls in &server.layers {
             let l = &*ls;
-            if l.wlr_output != wlr_output || oxide_layer_surface_layer(l.wlr_layer_surface) != layer
-            {
+            if l.wlr_output != wlr_output || (*l.wlr_layer_surface).pending.layer != layer {
                 continue;
             }
             // A surface mid-unmap (or not yet role-initialized) isn't ready
@@ -276,14 +280,13 @@ pub(crate) unsafe fn arrange_layers(server: &mut Server, output_idx: usize) {
             // surface->initialized, and this loop runs for every layer
             // surface on the output on every commit/map/unmap/destroy,
             // including the one that's currently unmapping.
-            if !oxide_layer_surface_initialized(l.wlr_layer_surface) {
+            if !(*l.wlr_layer_surface).initialized {
                 continue;
             }
-            oxide_scene_layer_surface_configure(
-                l.scene_ls, fx, fy, fw, fh, &mut ux, &mut uy, &mut uw, &mut uh,
-            );
+            crate::layer_shell::configure(l.scene_ls, full, &mut usable);
         }
     }
+    let (ux, uy, uw, uh) = (usable.x, usable.y, usable.width, usable.height);
 
     let o = &mut server.outputs[output_idx];
     (o.ux, o.uy, o.uw, o.uh) = (ux, uy, uw, uh);
@@ -292,7 +295,7 @@ pub(crate) unsafe fn arrange_layers(server: &mut Server, output_idx: usize) {
     // and recognizer follow the actual scaled surface on every device.
     if server.keyboard_visible {
         let usable_bottom = uy + uh;
-        let reserved_bottom = fy + fh - usable_bottom;
+        let reserved_bottom = full.y + full.height - usable_bottom;
         if reserved_bottom > 0 {
             oxide_cursor_set_keyboard_height(server.cursor, reserved_bottom);
             if !o.gesture_handle.is_null() {

@@ -144,3 +144,64 @@ unsafe extern "C" fn pixel_buffer_begin_access(
 }
 
 unsafe extern "C" fn pixel_buffer_end_access(_base: *mut wlr::wlr_buffer) {}
+
+/// Where a tree sits, relative to its parent.
+pub(crate) unsafe fn set_tree_position(tree: *mut wlr::wlr_scene_tree, x: i32, y: i32) {
+    wlr::wlr_scene_node_set_position(&mut (*tree).node, x, y);
+}
+
+/// Crop a window's surfaces to `width` x `height` (surface-local), so a
+/// client that ignores its tile size can't spill into the next tile. 0 x 0
+/// turns cropping off (floating windows size themselves).
+pub(crate) unsafe fn set_tree_clip(tree: *mut wlr::wlr_scene_tree, width: i32, height: i32) {
+    let clip = wlr::wlr_box {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    wlr::wlr_scene_subsurface_tree_set_clip(&mut (*tree).node, &clip);
+}
+
+pub(crate) unsafe fn destroy_tree(tree: *mut wlr::wlr_scene_tree) {
+    wlr::wlr_scene_node_destroy(&mut (*tree).node);
+}
+
+pub(crate) unsafe fn set_tree_enabled(tree: *mut wlr::wlr_scene_tree, enabled: bool) {
+    wlr::wlr_scene_node_set_enabled(&mut (*tree).node, enabled);
+}
+
+/// Move a tree under another parent (a window between the tiled, floating
+/// and fullscreen layers).
+pub(crate) unsafe fn reparent_tree(
+    tree: *mut wlr::wlr_scene_tree,
+    parent: *mut wlr::wlr_scene_tree,
+) {
+    wlr::wlr_scene_node_reparent(&mut (*tree).node, parent);
+}
+
+pub(crate) unsafe fn raise_tree_to_top(tree: *mut wlr::wlr_scene_tree) {
+    wlr::wlr_scene_node_raise_to_top(&mut (*tree).node);
+}
+
+/// Set the opacity of the client surfaces in a window's tree. Not the
+/// border's corner pieces, which are buffers in that tree too and stay as
+/// opaque as its edges.
+pub(crate) unsafe fn set_tree_opacity(tree: *mut wlr::wlr_scene_tree, opacity: f32) {
+    unsafe extern "C" fn set(
+        buffer: *mut wlr::wlr_scene_buffer,
+        _sx: i32,
+        _sy: i32,
+        data: *mut c_void,
+    ) {
+        if !wlr::wlr_scene_surface_try_from_buffer(buffer).is_null() {
+            wlr::wlr_scene_buffer_set_opacity(buffer, *(data as *const f32));
+        }
+    }
+    let mut opacity = opacity;
+    wlr::wlr_scene_node_for_each_buffer(
+        &mut (*tree).node,
+        Some(set),
+        &mut opacity as *mut f32 as *mut c_void,
+    );
+}

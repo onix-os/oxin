@@ -9,24 +9,12 @@
 struct wl_display;
 struct wl_event_loop;
 struct wlr_backend;
-struct wlr_output;
 struct wlr_scene;
-struct wlr_scene_output;
-struct wlr_scene_tree;
-struct wlr_scene_rect;
-struct wlr_xdg_shell;
-struct wlr_xdg_toplevel;
-struct wlr_layer_shell_v1;
-struct wlr_layer_surface_v1;
-struct wlr_scene_layer_surface_v1;
 struct wlr_seat;
 struct wlr_input_device;
 struct wlr_cursor;
 struct wlr_pointer_gestures_v1;
 struct wlr_output_layout;
-struct wlr_session;
-struct wlr_renderer;
-struct wlr_allocator;
 struct oxide_listener;
 
 // Generic event callback handed to Rust: (userdata, signal-data).
@@ -65,186 +53,8 @@ void oxide_virtual_keyboard_setup(struct wl_display *display,
         struct wlr_seat *seat, oxide_key_callback key_callback,
         void *key_userdata);
 
-
-
-// Called with the buffer when `buffer` is destroyed (the own renderer's
-// texture cache drops its texture then).
-struct wlr_buffer;
-
-// --- xdg-shell (app windows) ----------------------------------------------
-struct oxide_listener *oxide_xdg_shell_add_new_toplevel(
-        struct wlr_xdg_shell *shell, oxide_callback callback, void *userdata);
-// Configure XDG popups after their initial commit so they can map, give each
-// one its own scene node (wlr_scene_xdg_surface_create on the toplevel covers
-// sub-surfaces only, never popups), and unconstrain it against its output —
-// again on every reposition — so a menu near an edge stays on screen. `layout`
-// may be NULL to skip the latter. Popups of layer surfaces get their node from
-// oxide_layer_surface_setup_popups instead.
-void oxide_xdg_shell_setup_popups(struct wlr_xdg_shell *shell,
-        struct wlr_output_layout *layout);
-// Add a toplevel to the scene graph, under `tree` (the normal/app-window
-// layer). Returns the scene tree node so Rust can position it. (Use
-// oxide_xdg_add_commit for the initial-configure listener.)
-struct wlr_scene_tree *oxide_scene_add_xdg_toplevel(struct wlr_scene_tree *tree,
-        struct wlr_xdg_toplevel *toplevel);
-
-// Commit listener (fires every commit; Rust filters for the initial one and
-// answers it with a sized configure). Returns the listener so Rust can
-// remove it on destroy with the others.
-struct oxide_listener *oxide_xdg_add_commit(struct wlr_xdg_toplevel *toplevel,
-        oxide_callback callback, void *userdata);
-
-// A new wl_subsurface was added to `surface`'s current state — fires for a
-// toplevel's own root surface, and (register this again inside the callback)
-// recursively for any subsurface found, since a subsurface can itself have
-// subsurfaces. Used to reapply window opacity on each subsurface's own
-// commits, which wlroots resets independently of the parent's.
-struct oxide_listener *oxide_surface_add_new_subsurface(
-        struct wlr_surface *surface, oxide_callback callback, void *userdata);
-// Calls `callback(userdata, subsurface)` once for every wl_subsurface already
-// in `surface`'s current state — the ones whose new_subsurface signal fired
-// before anyone was listening (direct children only; recurse from the
-// callback, the same way new_subsurface itself is followed down).
-void oxide_surface_for_each_subsurface(struct wlr_surface *surface,
-        oxide_callback callback, void *userdata);
-// The wlr_surface behind a wlr_subsurface (an opaque pointer here — as handed
-// to a new_subsurface callback's `data`).
-struct wlr_surface *oxide_subsurface_surface(void *subsurface);
-struct oxide_listener *oxide_subsurface_add_destroy(void *subsurface,
-        oxide_callback callback, void *userdata);
-// A generic per-surface commit listener (oxide_xdg_add_commit above is the
-// same thing for a toplevel's own root surface specifically); used for
-// subsurfaces, which can commit independently of their parent when
-// desynchronized (wl_subsurface.set_desync).
-struct oxide_listener *oxide_surface_add_commit(struct wlr_surface *surface,
-        oxide_callback callback, void *userdata);
-
-// True only on the client's very first commit (must be answered with a
-// configure or the client never maps).
-bool oxide_xdg_initial_commit(struct wlr_xdg_toplevel *toplevel);
-// Mark a window tiled on all edges, making our configure sizes binding
-// rather than a "floating" hint clients may override with a saved size.
-void oxide_xdg_toplevel_set_tiled_all(struct wlr_xdg_toplevel *toplevel);
-// Clear the tiled states again (the tiled -> floating toggle): configures go
-// back to floating semantics and the client may keep its natural size.
-void oxide_xdg_toplevel_set_tiled_none(struct wlr_xdg_toplevel *toplevel);
-
-// Float-detection accessors: a dialog's parent toplevel (NULL if none), the
-// client's app id (NULL if never set), whether the client committed a fixed
-// (min == max, nonzero) size, and the current effective geometry size.
-struct wlr_xdg_toplevel *oxide_xdg_toplevel_parent(
-        struct wlr_xdg_toplevel *toplevel);
-const char *oxide_xdg_toplevel_app_id(struct wlr_xdg_toplevel *toplevel);
-const char *oxide_xdg_toplevel_title(struct wlr_xdg_toplevel *toplevel);
-bool oxide_xdg_toplevel_fixed_size(struct wlr_xdg_toplevel *toplevel);
-void oxide_xdg_toplevel_geometry(struct wlr_xdg_toplevel *toplevel,
-        int *width, int *height);
-// The window's own box, in logical pixels: its xdg geometry, or its root
-// surface's committed size if the client never set one (the xdg-shell
-// default). In the toplevel's scene tree this box starts at (0,0) —
-// wlr_scene_xdg_surface_create offsets the surfaces by -geometry.x/y to put
-// it there. The box corner-radius masking rounds and the border goes
-// around. False while there is nothing committed yet.
-bool oxide_xdg_toplevel_window_box(struct wlr_xdg_toplevel *toplevel,
-        int *width, int *height);
-// The seat's keyboard focus moved, by any route — a keybinding, a click, a
-// workspace switch, a lock screen, a layer surface asking for the keyboard.
-// The callback's data is the wlroots event; read it with the getter below.
-struct oxide_listener *oxide_seat_add_keyboard_focus_change(
-        struct wlr_seat *seat, oxide_callback callback, void *userdata);
-// The surface that now has keyboard focus (NULL for none).
-struct wlr_surface *oxide_keyboard_focus_change_new_surface(void *event);
-
 // Unsubscribe and free a listener returned by one of the add helpers.
 void oxide_listener_remove(struct oxide_listener *listener);
-
-// Lifecycle listeners on a toplevel (Rust drives window tracking & layout).
-struct oxide_listener *oxide_xdg_add_map(struct wlr_xdg_toplevel *toplevel,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_xdg_add_unmap(struct wlr_xdg_toplevel *toplevel,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_xdg_add_destroy(struct wlr_xdg_toplevel *toplevel,
-        oxide_callback callback, void *userdata);
-// The client asked to enter/leave fullscreen (must be answered with a
-// configure — Rust calls wlr_xdg_toplevel_set_fullscreen either way).
-struct oxide_listener *oxide_xdg_add_request_fullscreen(
-        struct wlr_xdg_toplevel *toplevel, oxide_callback callback,
-        void *userdata);
-// The fullscreen state the client currently wants.
-bool oxide_xdg_toplevel_requested_fullscreen(struct wlr_xdg_toplevel *toplevel);
-
-// Layout helpers: move a window's scene node; give a window keyboard focus;
-// read an output's pixel size. (All touch wlroots struct internals.)
-void oxide_scene_tree_set_position(struct wlr_scene_tree *tree, int x, int y);
-// Crop a window's scene subtree to width x height; 0,0 disables clipping.
-void oxide_scene_tree_set_clip(struct wlr_scene_tree *tree, int width, int height);
-void oxide_scene_tree_set_enabled(struct wlr_scene_tree *tree, bool enabled);
-// Apply one opacity value to every buffer currently under a toplevel tree.
-void oxide_scene_tree_set_opacity(struct wlr_scene_tree *tree, float opacity);
-// Move a window's scene tree between layer trees (normal <-> fullscreen).
-void oxide_scene_tree_reparent(struct wlr_scene_tree *tree,
-        struct wlr_scene_tree *new_parent);
-// Paint a window's scene tree above its siblings in the same layer tree.
-void oxide_scene_tree_raise_to_top(struct wlr_scene_tree *tree);
-// Destroy a window's scene tree (to rebuild it on VT resume).
-void oxide_scene_tree_destroy(struct wlr_scene_tree *tree);
-void oxide_focus_toplevel(struct wlr_seat *seat,
-        struct wlr_xdg_toplevel *toplevel);
-// The toplevel's root wlr_surface (for matching a clicked surface to a window).
-struct wlr_surface *oxide_xdg_toplevel_surface(struct wlr_xdg_toplevel *toplevel);
-
-// --- layer-shell (bars, panels, wallpaper) ----------------------------------
-//
-// Mirrors the xdg-shell wiring above: wlroots implements the protocol and a
-// scene helper that does anchor/margin math and exclusive-zone bookkeeping;
-// we expose that plus lifecycle listeners. Rust owns which tree (z-layer) and
-// output each surface lands on.
-
-// The zwlr_layer_shell_v1 global is created directly from Rust via bindgen's
-// wlr_layer_shell_v1_create binding (same pattern as wlr_xdg_shell_create).
-struct oxide_listener *oxide_layer_shell_add_new_surface(
-        struct wlr_layer_shell_v1 *shell, oxide_callback callback, void *userdata);
-
-// NULL if the client didn't request a specific output; Rust must assign one
-// before returning from the new_surface handler.
-struct wlr_output *oxide_layer_surface_output(struct wlr_layer_surface_v1 *ls);
-void oxide_layer_surface_set_output(struct wlr_layer_surface_v1 *ls,
-        struct wlr_output *output);
-// Requested z-layer: 0=background, 1=bottom, 2=top, 3=overlay
-// (zwlr_layer_shell_v1_layer).
-uint32_t oxide_layer_surface_layer(struct wlr_layer_surface_v1 *ls);
-// False while the surface is mid-unmap (or before its role is fully set up) —
-// wlr_layer_surface_v1_configure() asserts on surface->initialized, so callers
-// must skip configuring it until this is true again.
-bool oxide_layer_surface_initialized(struct wlr_layer_surface_v1 *ls);
-
-// Add the layer surface (and its sub-surfaces — not its popups, see below) to
-// the scene, under the tree matching its layer.
-struct wlr_scene_layer_surface_v1 *oxide_scene_layer_surface_create(
-        struct wlr_scene_tree *tree, struct wlr_layer_surface_v1 *ls);
-// Give the layer surface's popups (a bar's menus) scene nodes as they are
-// created, and let them be unconstrained against its output. `popup_tree`
-// NULL keeps them in the surface's own tree; otherwise they are lifted into
-// `popup_tree` and kept at the surface's position, so a menu from a low layer
-// still paints over windows. Call once, right after the create above; the
-// state is freed with the surface.
-void oxide_layer_surface_setup_popups(struct wlr_scene_layer_surface_v1 *scene_ls,
-        struct wlr_scene_tree *popup_tree);
-// Position/size the surface per its anchors+margins within the output box
-// (fx,fy,fw,fh), and shrink the usable box (ux,uy,uw,uh, in/out) by its
-// exclusive zone. Also sends the layer_surface.configure event to the client.
-void oxide_scene_layer_surface_configure(struct wlr_scene_layer_surface_v1 *scene_ls,
-        int fx, int fy, int fw, int fh, int *ux, int *uy, int *uw, int *uh);
-
-// Lifecycle listeners on a layer surface (Rust drives arrange + tiling).
-struct oxide_listener *oxide_layer_surface_add_commit(struct wlr_layer_surface_v1 *ls,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_layer_surface_add_map(struct wlr_layer_surface_v1 *ls,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_layer_surface_add_unmap(struct wlr_layer_surface_v1 *ls,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_layer_surface_add_destroy(struct wlr_layer_surface_v1 *ls,
-        oxide_callback callback, void *userdata);
 
 // --- seat & input ----------------------------------------------------------
 // Create the wl_seat global; returns the seat so Rust can wire input/focus.
@@ -314,6 +124,5 @@ void oxide_cursor_set_focus_follows_mouse(struct wlr_cursor *cursor, bool on);
 // Disable compositor gestures and cancel active touch sequences while locked;
 // restore the configured gesture mask when unlocked.
 void oxide_cursor_set_locked(struct wlr_cursor *cursor, bool locked);
-
 
 #endif // OXIN_SHIM_H

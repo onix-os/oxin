@@ -15,8 +15,8 @@ described one level up, between 0xin and wlroots, repeats itself inside
 - **What C is left is a shrinking shim.** `shim/` once held all the FFI
   awkwardness: wlroots' `wl_listener`/`wl_signal` glue, and anything that had
   to reach into a wlroots struct's fields. It is being moved to Rust a few
-  files at a time; what remains (xdg-shell, layer-shell, keyboard, pointer,
-  touch) is declared in `shim/oxide_shim.h` and mirrored by `src/ffi.rs`.
+  files at a time; what remains (keyboard, pointer, touch) is declared in
+  `shim/oxide_shim.h` and mirrored by `src/ffi.rs`.
 
 Why there was a shim at all: bindgen, run with a narrow allowlist, emitted
 most wlroots structs as opaque byte blobs, and wlroots signals you through
@@ -52,10 +52,14 @@ wlroots' own headers `#include` (xdg-shell, wlr-output-power,
 ext-image-copy-capture) with `wayland-scanner`, and compiles what is left of
 `shim/*.c` with the `cc` crate.
 
-The shim files left are one per concern (`shim/xdg_shell.c`,
-`shim/layer_shell.c`, `shim/keyboard_seat.c`, `shim/pointer.c`, the touch
-files, …) plus `shim/core.c`, the listener glue they share. Touch stays in C
-until it can be tested on the phone.
+The shim files left are one per concern (`shim/keyboard_seat.c`,
+`shim/pointer.c`, `shim/pointer_gestures.c` and the touch files) plus
+`shim/core.c`, the listener glue they share. Touch stays in C until it can
+be tested on the phone.
+
+xdg-shell and layer-shell are Rust: `src/xdg_shell.rs` has what 0xin reads
+from wlroots' toplevels and how popups get scene nodes and stay on screen,
+and `src/layer_shell.rs` places bars and lifts their menus above windows.
 
 What 0xin draws into the scene itself is Rust too: `src/scene.rs` has the
 solid rects and a `wlr_buffer` implementation for pixels made on the CPU

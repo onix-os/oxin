@@ -2,14 +2,12 @@
 
 use crate::config::Action;
 use crate::config::Config;
-use crate::ffi::ShimListener;
 use crate::layout::Node;
 use crate::lua::link::LuaLink;
 use crate::wlr;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::{Index, IndexMut};
 use std::os::fd::OwnedFd;
-use std::os::raw::c_void;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 
@@ -345,40 +343,39 @@ pub(crate) struct Toplevel {
     /// keys itself (no keyboard-shortcuts-inhibit request): while it has
     /// focus, every key goes to it except the `pass_keys` toggle.
     pub(crate) pass_keys: bool,
-    /// The window box size it last committed (`oxide_xdg_toplevel_window_box`).
+    /// The window box size it last committed (`xdg_shell::window_box`).
     /// A change means the window has actually redrawn at a new size, so what
     /// is under a resting cursor may have changed since the layout pass.
     pub(crate) committed_size: (i32, i32),
     // Listeners we registered; removed+freed on destroy so wlroots doesn't
     // assert on a non-empty destroy list.
-    pub(crate) commit_listener: *mut ShimListener,
-    pub(crate) map_listener: *mut ShimListener,
-    pub(crate) unmap_listener: *mut ShimListener,
-    pub(crate) destroy_listener: *mut ShimListener,
-    pub(crate) fullscreen_listener: *mut ShimListener,
+    pub(crate) commit_listener: *mut crate::wl::Listener,
+    pub(crate) map_listener: *mut crate::wl::Listener,
+    pub(crate) unmap_listener: *mut crate::wl::Listener,
+    pub(crate) destroy_listener: *mut crate::wl::Listener,
+    pub(crate) fullscreen_listener: *mut crate::wl::Listener,
     /// Listens for new wl_subsurfaces on this window's own root surface —
     /// each one gets its own commit/destroy listeners (`SubsurfaceWatch`):
     /// wlroots resets a surface's scene opacity on every commit, and a
     /// subsurface commits independently of the root when desynchronized, so
     /// `window_opacity` is reapplied on each of their commits too.
-    pub(crate) subsurface_listener: *mut ShimListener,
+    pub(crate) subsurface_listener: *mut crate::wl::Listener,
     pub(crate) subsurface_watches: Vec<*mut SubsurfaceWatch>,
     /// The window border (src/border.rs). Null until a border is first shown.
     pub(crate) border: *mut crate::border::Border,
 }
 
-/// One subsurface this toplevel is watching for corner-radius masking: its
-/// own commit re-masks just that one scene buffer, and its own destroy frees
-/// that buffer's mask swapchain immediately rather than waiting for the next
-/// full sweep to notice it's gone. `new_subsurface_listener` is registered on
-/// `surface` itself (not `tl`'s root) — a subsurface can have subsurfaces of
-/// its own, which fire the same new_subsurface signal on their own parent.
+/// One subsurface of a window, watched so its own commits reapply the
+/// window's opacity (wlroots resets a surface's on every commit, and a
+/// desynchronized subsurface commits on its own). `new_subsurface_listener`
+/// is on `surface` itself, not the window's root: a subsurface can have
+/// subsurfaces of its own.
 pub(crate) struct SubsurfaceWatch {
     pub(crate) tl: *mut Toplevel,
-    pub(crate) surface: *mut c_void,
-    pub(crate) commit_listener: *mut ShimListener,
-    pub(crate) destroy_listener: *mut ShimListener,
-    pub(crate) new_subsurface_listener: *mut ShimListener,
+    pub(crate) surface: *mut wlr::wlr_surface,
+    pub(crate) commit_listener: *mut crate::wl::Listener,
+    pub(crate) destroy_listener: *mut crate::wl::Listener,
+    pub(crate) new_subsurface_listener: *mut crate::wl::Listener,
 }
 
 /// One layer-shell surface (bar, panel, wallpaper — e.g. quickshell). Heap-
@@ -386,14 +383,14 @@ pub(crate) struct SubsurfaceWatch {
 /// destroy listeners. Modeled on `Toplevel`.
 pub(crate) struct LayerSurface {
     pub(crate) server: *mut Server,
-    pub(crate) wlr_layer_surface: *mut c_void,
-    /// The `wlr_scene_layer_surface_v1` scene helper (opaque to Rust).
-    pub(crate) scene_ls: *mut c_void,
+    pub(crate) wlr_layer_surface: *mut wlr::wlr_layer_surface_v1,
+    /// wlroots' scene helper for it.
+    pub(crate) scene_ls: *mut wlr::wlr_scene_layer_surface_v1,
     pub(crate) wlr_output: *mut wlr::wlr_output,
-    pub(crate) commit_listener: *mut ShimListener,
-    pub(crate) map_listener: *mut ShimListener,
-    pub(crate) unmap_listener: *mut ShimListener,
-    pub(crate) destroy_listener: *mut ShimListener,
+    pub(crate) commit_listener: *mut crate::wl::Listener,
+    pub(crate) map_listener: *mut crate::wl::Listener,
+    pub(crate) unmap_listener: *mut crate::wl::Listener,
+    pub(crate) destroy_listener: *mut crate::wl::Listener,
 }
 
 pub(crate) struct LockSurface {

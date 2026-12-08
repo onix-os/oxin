@@ -1,6 +1,5 @@
 //! Output (monitor) lifecycle: creation, destroy, VT-resume repaint, framing.
 
-use crate::ffi::*;
 use crate::session_lock;
 use crate::state::*;
 use crate::tiling::{arrange_layers, refresh};
@@ -175,7 +174,7 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
     for &ls in &server.layers {
         if (*ls).wlr_output.is_null() {
             (*ls).wlr_output = output;
-            oxide_layer_surface_set_output((*ls).wlr_layer_surface, output);
+            (*(*ls).wlr_layer_surface).output = output;
         }
     }
     arrange_layers(server, idx);
@@ -275,7 +274,7 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
         .chain(server.scratchpad_hidden.iter().copied())
         .collect();
     for tl in windows {
-        oxide_scene_tree_destroy((*tl).scene_tree);
+        crate::scene::destroy_tree((*tl).scene_tree);
         // Rebuild into the layer matching the window's state, so a
         // fullscreen window comes back above the bars (and a floating
         // one above the tiles), not under them.
@@ -284,20 +283,20 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
             (false, true) => server.tree_floating,
             (false, false) => server.tree_normal,
         };
-        (*tl).scene_tree = oxide_scene_add_xdg_toplevel(tree, (*tl).xdg_toplevel);
+        (*tl).scene_tree = crate::xdg_shell::add_toplevel_tree(tree, (*tl).xdg_toplevel);
         // The fresh tree's wlroots listeners now sit behind ours; masking
         // only works with ours last.
         crate::toplevel::reorder_listeners_after_scene_rebuild(tl);
         // refresh() skips floating windows, so restore their position
         // here (the fresh node starts at 0,0).
         if (*tl).floating && !(*tl).fullscreen {
-            oxide_scene_tree_set_position((*tl).scene_tree, (*tl).x, (*tl).y);
+            crate::scene::set_tree_position((*tl).scene_tree, (*tl).x, (*tl).y);
         }
     }
     // A fresh tree starts enabled, and refresh() below only shows and hides
     // windows on a workspace.
     for &tl in &server.scratchpad_hidden {
-        oxide_scene_tree_set_enabled((*tl).scene_tree, false);
+        crate::scene::set_tree_enabled((*tl).scene_tree, false);
     }
 
     // Re-tile (enable + position + size the fresh nodes) and arm a few forced

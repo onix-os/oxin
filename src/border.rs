@@ -1,5 +1,5 @@
 //! Window borders: a frame of `width` logical pixels just outside a
-//! toplevel's window box (`oxide_xdg_toplevel_window_box`), in one colour.
+//! toplevel's window box (`xdg_shell::window_box`), in one colour.
 //!
 //! It is a scene tree of its own at the *bottom* of the toplevel's scene
 //! tree: moving, hiding or restacking the window carries the border along
@@ -27,8 +27,7 @@
 //! or the scene rebuild after a VT switch, src/output.rs). A destroy listener
 //! forgets the nodes when that happens, and the next update builds new ones.
 
-use crate::ffi::oxide_xdg_toplevel_window_box;
-use crate::{scene, wl, wlr};
+use crate::{scene, wl, wlr, xdg_shell};
 use std::os::raw::{c_int, c_void};
 use std::ptr;
 
@@ -190,16 +189,19 @@ pub(crate) unsafe fn update(
     color: (f32, f32, f32),
 ) {
     let root = (*(*xdg_toplevel).base).surface;
-    let (mut w, mut h) = (0, 0);
-    if width <= 0 || !(*root).mapped || !oxide_xdg_toplevel_window_box(xdg_toplevel, &mut w, &mut h)
-    {
+    let window_box = if width > 0 && (*root).mapped {
+        xdg_shell::window_box(xdg_toplevel)
+    } else {
+        None
+    };
+    let Some((w, h)) = window_box else {
         // An unmapped window's own surfaces hide themselves, but nothing
         // hides this tree for us.
         if !border.is_null() && !(**border).tree.is_null() {
             wlr::wlr_scene_node_set_enabled(&mut (*(**border).tree).node, false);
         }
         return;
-    }
+    };
     if border.is_null() {
         *border = Box::into_raw(Box::new(Border {
             parent: ptr::null_mut(),

@@ -41,6 +41,9 @@ for pkg in foot grim wlrctl wtype swaybg swaylock gtk3.dev wlopm wl-clipboard; d
 done
 PATH="$repo/target/debug:$PATH"
 export PATH
+# gtk-layer-shell's demo (a layer surface with a menu bar) is in its devdoc
+# output, not on PATH.
+layer_demo=$(nix build --no-link --print-out-paths nixpkgs#gtk-layer-shell.devdoc | tail -1)/bin/gtk-layer-demo
 
 # Test clients from tools/, built when their source changes: vptr (a virtual
 # pointer that can hold a button) and grabkeys (a window that asks for every
@@ -104,6 +107,7 @@ run_one() {
         WLR_HEADLESS_OUTPUTS="$outputs" WLR_RENDERER="$backend_renderer" \
         OXIN_RENDERER="$renderer" OXIN_CONFIG="$dir/init.lua" \
         OUT="$dir" TESTS="$here" VPTR="$vptr" GRABKEYS="$out_root/bin/grabkeys" \
+        LAYER_DEMO="$layer_demo" \
         CONFIG="$dir/init.lua" \
         VARIANT="$variant" \
         timeout 120 "$bin" "$script" > "$dir/0xin.log" 2>&1

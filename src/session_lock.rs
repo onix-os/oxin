@@ -1,8 +1,6 @@
 //! Secure ext-session-lock-v1 lifecycle and scene/input isolation.
 
-use crate::ffi::{
-    oxide_cursor_set_locked, oxide_scene_tree_set_enabled, oxide_scene_tree_set_position,
-};
+use crate::ffi::oxide_cursor_set_locked;
 use crate::keybindings::focus_index;
 use crate::scene;
 use crate::state::{LockSurface, Server};
@@ -32,7 +30,7 @@ pub(crate) unsafe fn ensure_output_fallback(server: &mut Server, index: usize) {
 }
 
 unsafe fn cover_all_outputs(server: &mut Server) {
-    oxide_scene_tree_set_enabled(server.tree_session_lock, true);
+    crate::scene::set_tree_enabled(server.tree_session_lock, true);
     for index in 0..server.outputs.len() {
         ensure_output_fallback(server, index);
     }
@@ -110,7 +108,7 @@ unsafe extern "C" fn handle_new_surface(userdata: *mut c_void, data: *mut c_void
 
     let scene_tree =
         wlr::wlr_scene_subsurface_tree_create(server.tree_session_lock, (*lock_surface).surface);
-    oxide_scene_tree_set_position(scene_tree, output_state.x, output_state.y);
+    crate::scene::set_tree_position(scene_tree, output_state.x, output_state.y);
     wlr::wlr_session_lock_surface_v1_configure(
         lock_surface,
         output_state.w as u32,
@@ -141,24 +139,7 @@ unsafe extern "C" fn handle_surface_map(userdata: *mut c_void, _data: *mut c_voi
     let surface = &*(userdata as *mut LockSurface);
     let server = &mut *surface.server;
     if server.locked && !server.active_lock.is_null() {
-        focus_lock_surface(server.seat, (*surface.lock_surface).surface);
-    }
-}
-
-/// Give the lock surface keyboard focus, with the keys and modifiers already
-/// held (so a held Shift still counts in the password field).
-unsafe fn focus_lock_surface(seat: *mut wlr::wlr_seat, surface: *mut wlr::wlr_surface) {
-    let keyboard = wlr::wlr_seat_get_keyboard(seat);
-    if keyboard.is_null() {
-        wlr::wlr_seat_keyboard_notify_enter(seat, surface, ptr::null(), 0, ptr::null());
-    } else {
-        wlr::wlr_seat_keyboard_notify_enter(
-            seat,
-            surface,
-            (*keyboard).keycodes.as_ptr(),
-            (*keyboard).num_keycodes,
-            &(*keyboard).modifiers,
-        );
+        crate::seat::keyboard_enter(server.seat, (*surface.lock_surface).surface);
     }
 }
 
@@ -175,7 +156,7 @@ unsafe extern "C" fn handle_surface_destroy(userdata: *mut c_void, _data: *mut c
 unsafe extern "C" fn handle_unlock(userdata: *mut c_void, _data: *mut c_void) {
     let server = &mut *(userdata as *mut Server);
     server.locked = false;
-    oxide_scene_tree_set_enabled(server.tree_session_lock, false);
+    crate::scene::set_tree_enabled(server.tree_session_lock, false);
     clear_fallbacks(server);
     oxide_cursor_set_locked(server.cursor, false);
 

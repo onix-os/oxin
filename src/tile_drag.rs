@@ -8,7 +8,6 @@
 use std::ptr;
 
 use crate::config::{Direction, TileDrag};
-use crate::ffi::oxide_focus_toplevel;
 use crate::layout::{tree_rects, tree_remove, tree_split_leaf, Node};
 use crate::scene;
 use crate::state::{GrabMode, Server, Toplevel};
@@ -231,7 +230,7 @@ pub(crate) unsafe fn finish(server: &mut Server, x: f64, y: f64) {
     if let Target::Replace(other) = target {
         trade_places(server, dragged, other);
         refresh(server);
-        oxide_focus_toplevel(server.seat, (*dragged).xdg_toplevel);
+        crate::seat::focus_toplevel(server.seat, (*dragged).xdg_toplevel);
         return;
     }
     if crate::workspaces::detach(server, dragged).is_none() {
@@ -277,7 +276,7 @@ pub(crate) unsafe fn finish(server: &mut Server, x: f64, y: f64) {
         Target::Replace(_) => unreachable!("handled above"),
     }
     refresh(server);
-    oxide_focus_toplevel(server.seat, (*dragged).xdg_toplevel);
+    crate::seat::focus_toplevel(server.seat, (*dragged).xdg_toplevel);
 }
 
 /// Tiled windows `a` and `b` swap their slots in their workspaces' window

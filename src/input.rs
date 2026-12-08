@@ -1,10 +1,7 @@
 //! Input device hotplug, pointer-driven focus policy, and pointer grabs.
 
 use crate::config::{Action, GestureTrigger, MOD_MASK};
-use crate::ffi::{
-    oxide_focus_toplevel, oxide_handle_new_input, oxide_scene_tree_set_position,
-    oxide_xdg_toplevel_surface,
-};
+use crate::ffi::oxide_handle_new_input;
 use crate::keybindings::{dispatch_action, handle_keybinding};
 use crate::state::{GrabMode, Server};
 use crate::toplevel::{clamp_floating, set_solo, toplevel_from_surface};
@@ -97,10 +94,9 @@ pub(crate) unsafe extern "C" fn handle_click_focus(userdata: *mut c_void, data: 
         return;
     }
     for ws in server.workspaces.values_mut() {
-        let hit = ws
-            .windows
-            .iter()
-            .position(|&tl| oxide_xdg_toplevel_surface((*tl).xdg_toplevel) == data);
+        let hit = ws.windows.iter().position(|&tl| {
+            crate::xdg_shell::surface((*tl).xdg_toplevel) == data as *mut wlr::wlr_surface
+        });
         if let Some(idx) = hit {
             ws.focused = idx;
             return;
@@ -121,7 +117,7 @@ pub(crate) unsafe extern "C" fn handle_double_tap(userdata: *mut c_void, data: *
     if server.locked {
         return;
     }
-    let Some(tl) = toplevel_from_surface(server, data) else {
+    let Some(tl) = toplevel_from_surface(server, data as *mut wlr::wlr_surface) else {
         return;
     };
     let Some(wi) = crate::tiling::workspace_of(server, tl) else {
@@ -133,7 +129,7 @@ pub(crate) unsafe extern "C" fn handle_double_tap(userdata: *mut c_void, data: *
         .position(|&w| w == tl)
         .unwrap();
     server.workspaces[wi].focused = idx;
-    oxide_focus_toplevel(server.seat, (*tl).xdg_toplevel);
+    crate::seat::focus_toplevel(server.seat, (*tl).xdg_toplevel);
 
     let action = server
         .config
@@ -201,7 +197,7 @@ pub(crate) unsafe extern "C" fn handle_grab_button(
         BTN_RIGHT => GrabMode::Resize,
         _ => return false,
     };
-    let Some(tl) = toplevel_from_surface(server, root_surface) else {
+    let Some(tl) = toplevel_from_surface(server, root_surface as *mut wlr::wlr_surface) else {
         return false;
     };
     if (*tl).fullscreen {
@@ -248,7 +244,7 @@ pub(crate) unsafe extern "C" fn handle_grab_motion(
         }
         GrabMode::Move => {
             let (x, y) = clamp_floating(server, tl, server.grab_x + dx, server.grab_y + dy);
-            oxide_scene_tree_set_position((*tl).scene_tree, x, y);
+            crate::scene::set_tree_position((*tl).scene_tree, x, y);
             ((*tl).x, (*tl).y) = (x, y);
             true
         }

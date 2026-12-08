@@ -38,6 +38,7 @@ mod remote_access;
 mod render;
 mod scene;
 mod scratchpad;
+mod seat;
 mod session_lock;
 mod shortcuts_inhibit;
 mod state;
@@ -49,6 +50,7 @@ mod toplevel;
 mod wallpaper;
 mod wl;
 mod workspaces;
+mod xdg_shell;
 
 use ffi::*;
 use input::{
@@ -311,7 +313,11 @@ fn main() {
         // Border colors follow keyboard focus, whichever way it moves. Never
         // removed: the seat lives as long as the process (wl_display_destroy
         // is skipped at exit, see the end of main).
-        oxide_seat_add_keyboard_focus_change(seat, handle_keyboard_focus_change, server_ptr);
+        wl::listen(
+            &mut (*seat).keyboard_state.events.focus_change,
+            handle_keyboard_focus_change,
+            server_ptr,
+        );
         // Touch double-tap on a window: solo it (or whatever `double-tap =`
         // is configured to) — see src/input.rs::handle_double_tap.
         oxide_cursor_set_double_tap_callback(cursor, handle_double_tap, server_ptr);
@@ -343,8 +349,12 @@ fn main() {
         // xdg-shell: the xdg_wm_base global apps bind to create windows. We hook
         // its new_toplevel signal so each app window enters our scene graph.
         let xdg_shell = wlr::wlr_xdg_shell_create(display, 6);
-        oxide_xdg_shell_add_new_toplevel(xdg_shell, handle_new_toplevel, server_ptr);
-        oxide_xdg_shell_setup_popups(xdg_shell, output_layout);
+        wl::listen(
+            &mut (*xdg_shell).events.new_toplevel,
+            handle_new_toplevel,
+            server_ptr,
+        );
+        xdg_shell::setup_popups(xdg_shell, output_layout);
 
         // xdg-decoration: force server-side mode on every toplevel so clients
         // skip drawing their own CSD title bar. We draw nothing in its place.
@@ -357,7 +367,11 @@ fn main() {
         // but wlroots handles that request at the wire level regardless, and
         // some clients (hyprpaper) refuse to bind below v5.
         let layer_shell = wlr::wlr_layer_shell_v1_create(display, 5);
-        oxide_layer_shell_add_new_surface(layer_shell, handle_new_layer_surface, server_ptr);
+        wl::listen(
+            &mut (*layer_shell).events.new_surface,
+            handle_new_layer_surface,
+            server_ptr,
+        );
 
         // wlr-output-power-management-unstable-v1: lets a client (e.g.
         // patin-lock) request a real DPMS on/off per output, distinct from
