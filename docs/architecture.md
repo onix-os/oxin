@@ -12,52 +12,51 @@ described one level up, between 0xin and wlroots, repeats itself inside
   program flow — building the display/backend/renderer/allocator, wiring the
   scene graph, running the event loop. `Server` (the top-level state struct)
   lives in Rust and gets passed to C as an opaque `userdata` pointer.
-- **A thin C shim owns the awkward FFI.** Everything in `shim/`: wlroots'
-  `wl_listener`/`wl_signal` glue, and anything that needs to reach into a
-  wlroots struct's actual fields.
+- **What C is left is a shrinking shim.** `shim/` once held all the FFI
+  awkwardness: wlroots' `wl_listener`/`wl_signal` glue, and anything that had
+  to reach into a wlroots struct's fields. It is being moved to Rust a few
+  files at a time; what remains (outputs, borders, xdg-shell, layer-shell,
+  keyboard, pointer, touch) is declared in `shim/oxide_shim.h` and mirrored
+  by `src/ffi.rs`.
 
-That second point is the *why*. wlroots types are largely **opaque to Rust**
-— bindgen, pointed at the real headers, emits most structs as an anonymous
-`_address` byte blob rather than named fields, because the C side uses
-patterns (intrusive linked lists via `wl_container_of`, unions, bitfields)
-that don't have a safe 1:1 Rust representation. Two consequences follow
-directly:
+Why there was a shim at all: bindgen, run with a narrow allowlist, emitted
+most wlroots structs as opaque byte blobs, and wlroots signals you through
+intrusive C lists (`wl_signal` + `wl_listener`, walked with
+`wl_container_of`) that have no direct Rust form. So listener wiring and
+struct field reads went through small C functions that handed Rust a plain
+`(userdata, data)` callback or a plain value.
 
-1. **Listener wiring goes through the shim.** wlroots signals you (a new
-   output appeared, a surface mapped, a key was pressed) via `wl_signal` +
-   `wl_listener` — an intrusive C list threaded through the struct you're
-   listening on. The shim wraps this once, generically, as a `signal_add`
-   helper that exposes a plain `(userdata, data)` callback to Rust. Rust
-   never touches a `wl_listener` directly.
-2. **Struct field reads go through the shim.** If Rust needs something living
-   *inside* an opaque wlroots struct — an output's `width`/`height`, a
-   surface's role, an array literal like `wlr_scene_rect_create`'s `const
-   float[4]` — that read (or write) happens in a small C function in `shim/`,
-   which returns a plain value or plain pointer that Rust *can* represent
-   safely.
+Neither holds any more:
 
-Everything else — creating a `wlr_scene`, adding an output to a
-`wlr_output_layout`, tying a layout slot to a scene output — is a plain
-function call with plain pointer arguments, so it stays directly in Rust with
-no shim wrapper at all.
+1. **bindgen generates everything, with real layouts.** `build.rs`
+   allowlists by pattern (`wlr_.*`, `wl_.*`, `xkb_.*`, plus the few libc
+   pieces: signals, inotify), so Rust reads an output's `width`, a lock
+   surface's `output` or a decoration's toplevel directly. The libc pieces
+   come from the system headers rather than a crate, so the glibc desktop
+   build and the musl phone build each get their own layout.
+2. **Listeners are Rust** (`src/wl.rs`): a boxed `#[repr(C)]` struct with the
+   `wl_listener` first, then a plain function and its userdata, as in
+   `wl::listen(&mut (*seat).events.focus_change, handler, userdata)`.
+   `wl::listen_once` is for destroy signals (the listener is gone before the
+   handler runs), `wl::items` walks a `wl_list` the way C's
+   `wl_list_for_each` does, and `wl::add_readable` / `wl::add_timer` cover
+   event-loop sources.
 
-**Rule of thumb:** if it needs a wlroots struct's insides, a C array literal,
-or the listener list, it goes in the shim; otherwise it stays in Rust.
+Everything else (creating a `wlr_scene`, adding an output to a
+`wlr_output_layout`) was always a plain function call, straight from Rust.
 
 ## bindgen and the shim, concretely
 
-`build.rs` runs `bindgen` over `wrapper.h` with an **explicit allowlist** —
-`.allowlist_function(...)`, `.allowlist_type(...)` — so Rust only sees the
-slice of the wlroots API 0xin actually calls, rather than the whole (huge,
-partially-unstable) surface. The same `build.rs` also compiles `shim/*.c` via
-the `cc` crate and generates the `xdg-shell` protocol header with
-`wayland-scanner`, since wlroots' own xdg-shell header `#include`s it and
-it's not a system header.
+`build.rs` runs `bindgen` over `wrapper.h`, which includes each wlroots
+header 0xin uses. The same `build.rs` generates the protocol headers that
+wlroots' own headers `#include` (xdg-shell, wlr-output-power,
+ext-image-copy-capture) with `wayland-scanner`, and compiles what is left of
+`shim/*.c` with the `cc` crate.
 
-The shim itself is split one file per protocol/concern (`shim/output.c`,
-`shim/input.c`, `shim/xdg_shell.c`, `shim/layer_shell.c`,
-`shim/decoration.c`, `shim/core.c`), each declared in one header
-(`shim/oxide_shim.h`) that `src/ffi.rs` mirrors with `extern "C"` decls.
+The shim files left are one per concern (`shim/output.c`,
+`shim/xdg_shell.c`, `shim/layer_shell.c`, `shim/keyboard_seat.c`,
+`shim/pointer.c`, the touch files, …) plus `shim/core.c`, the listener glue
+they share. Touch stays in C until it can be tested on the phone.
 
 ## Where this shows up in the tree
 
@@ -69,9 +68,10 @@ The shim itself is split one file per protocol/concern (`shim/output.c`,
 | `src/lua/`               | The embedded Lua layer: VM, `oxin` module, registrars, events, plugins |
 | `src/layout.rs`          | The split tree (`Node`) and its pure operations — insert/remove/resize |
 | `src/tiling.rs`          | Tiling orchestration: syncs the tree to live state, directional focus/move, layer arrangement |
-| `src/output.rs`, `input.rs`, `toplevel.rs`, `layer_shell.rs`, `decoration.rs`, `keybindings.rs` | Per-concern policy modules |
-| `src/ffi.rs`             | `extern "C"` declarations mirroring `shim/oxide_shim.h`             |
-| `shim/*.c`, `shim/oxide_shim.h` | The C shim — listener glue + opaque struct field access     |
+| `src/output.rs`, `input.rs`, `toplevel.rs`, `layer_shell.rs`, `keybindings.rs`, … | Per-concern policy modules, and one per protocol (`session_lock.rs`, `text_input.rs`, `decoration.rs`, …) |
+| `src/wl.rs`              | Listening to wlroots signals; event-loop fd and timer sources       |
+| `src/ffi.rs`             | `extern "C"` declarations for what is still in `shim/`              |
+| `shim/*.c`, `shim/oxide_shim.h` | What is left of the C shim (being moved to Rust)            |
 | `build.rs`, `wrapper.h`  | The FFI pipeline: pkg-config, wayland-scanner, cc, bindgen          |
 
 This division isn't fixed in stone — it's a rule of thumb refined while

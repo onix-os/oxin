@@ -6,21 +6,22 @@
 //! full repaint the same way VT-resume already does (a disabled output's
 //! scene doesn't repaint idle windows on its own).
 
-use crate::ffi::*;
+use crate::ffi::{oxide_output_schedule_frame, oxide_output_set_powered};
 use crate::state::{Server, REPAINT_FRAMES};
-use crate::wlr;
+use crate::{wl, wlr};
 use std::os::raw::c_void;
 
 pub(crate) unsafe fn setup(display: *mut wlr::wl_display, userdata: *mut c_void) {
     let manager = wlr::wlr_output_power_manager_v1_create(display);
     assert!(!manager.is_null(), "failed to create output-power manager");
-    oxide_output_power_manager_add_set_mode(manager, handle_set_mode, userdata);
+    wl::listen(&mut (*manager).events.set_mode, handle_set_mode, userdata);
 }
 
 unsafe extern "C" fn handle_set_mode(userdata: *mut c_void, data: *mut c_void) {
     let server = &mut *(userdata as *mut Server);
-    let output = oxide_output_power_set_mode_event_output(data);
-    let on = oxide_output_power_set_mode_event_is_on(data);
+    let event = &*(data as *mut wlr::wlr_output_power_v1_set_mode_event);
+    let output = event.output;
+    let on = event.mode == wlr::zwlr_output_power_v1_mode_ZWLR_OUTPUT_POWER_V1_MODE_ON;
 
     let Some(index) = server.outputs.iter().position(|o| o.wlr_output == output) else {
         eprintln!("0xin: output-power set_mode targeted an unknown output");

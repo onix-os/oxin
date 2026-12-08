@@ -6,6 +6,8 @@
 
 #include <wayland-server-core.h>     // wl_display_*, wl_event_loop
 #include <signal.h>                  // signal masks for spawned clients
+#include <sys/inotify.h>             // config live reload (src/config_watch.rs)
+#include <unistd.h>                  // read
 #include <xkbcommon/xkbcommon.h>     // xkb_keysym_from_name
 #include <wlr/backend/session.h>     // wlr_session (VT switching)
 #include <wlr/backend.h>             // wlr_backend_autocreate/start/destroy
@@ -30,6 +32,16 @@
 #include <wlr/types/wlr_viewporter.h>      // wlr_viewporter_create
 #include <wlr/types/wlr_fractional_scale_v1.h> // wlr_fractional_scale_manager_v1_create
 #include <wlr/types/wlr_pointer_gestures_v1.h> // wlr_pointer_gestures_v1_create
+#include <wlr/types/wlr_keyboard.h>       // wlr_keyboard (keycodes, modifiers)
+#include <wlr/types/wlr_session_lock_v1.h> // ext-session-lock-v1
+#include <wlr/types/wlr_text_input_v3.h>  // text-input-v3 (on-screen keyboard)
+#include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h> // all keys to a remote desktop
+// For programs that drive the session from outside (src/remote_access.rs).
+#include <wlr/types/wlr_virtual_pointer_v1.h>
+#include <wlr/types/wlr_data_control_v1.h>
+#include <wlr/types/wlr_ext_data_control_v1.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
+#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/util/log.h>            // wlr_log_*
 // 0xin's own renderer (src/render): the output frame, damage ring, textures.
 #include <wlr/render/gles2.h>        // wlr_gles2_texture_get_attribs, wlr_renderer_is_gles2

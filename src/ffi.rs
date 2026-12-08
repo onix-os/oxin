@@ -34,35 +34,11 @@ pub(crate) struct ShimListener {
 
 // Functions implemented in shim/oxide_shim.c.
 extern "C" {
-    pub(crate) fn oxide_inotify_open() -> i32;
-    pub(crate) fn oxide_inotify_watch_dir(fd: i32, path: *const c_char) -> bool;
-    pub(crate) fn oxide_inotify_drain(fd: i32) -> bool;
     pub(crate) fn oxide_virtual_keyboard_setup(
         display: *mut wlr::wl_display,
         seat: *mut wlr::wlr_seat,
         key_callback: KeyCallback,
         key_userdata: *mut c_void,
-    );
-    /// keyboard-shortcuts-inhibit-v1; `changed` runs when a client starts or
-    /// stops asking for all keys. Returns the shim's context.
-    pub(crate) fn oxide_shortcuts_inhibit_setup(
-        display: *mut wlr::wl_display,
-        changed: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut c_void;
-    pub(crate) fn oxide_shortcuts_inhibit_set_grant(ctx: *mut c_void, grant: bool);
-    pub(crate) fn oxide_shortcuts_inhibited(ctx: *mut c_void, seat: *mut wlr::wlr_seat) -> bool;
-    /// Grant or withdraw the focused surface's request; false if it made none.
-    pub(crate) fn oxide_shortcuts_inhibit_set(
-        ctx: *mut c_void,
-        seat: *mut wlr::wlr_seat,
-        active: bool,
-    ) -> bool;
-    pub(crate) fn oxide_text_input_setup(
-        display: *mut wlr::wl_display,
-        seat: *mut wlr::wlr_seat,
-        callback: ShimCallback,
-        userdata: *mut c_void,
     );
     pub(crate) fn oxide_backend_add_new_output(
         backend: *mut wlr::wlr_backend,
@@ -87,11 +63,6 @@ extern "C" {
         backend: *mut wlr::wlr_backend,
         loop_: *mut wlr::wl_event_loop,
     ) -> bool;
-    /// wlr-virtual-pointer, wlr/ext data-control and ext-image-copy-capture.
-    pub(crate) fn oxide_remote_access_setup(
-        display: *mut wlr::wl_display,
-        cursor: *mut wlr::wlr_cursor,
-    );
     pub(crate) fn oxide_scene_add_layer_tree(
         scene: *mut wlr::wlr_scene,
     ) -> *mut wlr::wlr_scene_tree;
@@ -308,51 +279,6 @@ extern "C" {
     pub(crate) fn oxide_cursor_set_focus_follows_mouse(cursor: *mut wlr::wlr_cursor, on: bool);
     pub(crate) fn oxide_cursor_rebase(cursor: *mut wlr::wlr_cursor);
     pub(crate) fn oxide_cursor_set_locked(cursor: *mut wlr::wlr_cursor, locked: bool);
-    pub(crate) fn oxide_session_lock_manager_create(display: *mut wlr::wl_display) -> *mut c_void;
-    pub(crate) fn oxide_session_lock_manager_add_new_lock(
-        manager: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_session_lock_add_new_surface(
-        lock: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_session_lock_add_unlock(
-        lock: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_session_lock_add_destroy(
-        lock: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_session_lock_send_locked(lock: *mut c_void);
-    pub(crate) fn oxide_session_lock_reject(lock: *mut c_void);
-    pub(crate) fn oxide_session_lock_surface_output(surface: *mut c_void) -> *mut wlr::wlr_output;
-    pub(crate) fn oxide_scene_session_lock_surface_create(
-        parent: *mut wlr::wlr_scene_tree,
-        surface: *mut c_void,
-    ) -> *mut wlr::wlr_scene_tree;
-    pub(crate) fn oxide_session_lock_surface_configure(
-        surface: *mut c_void,
-        width: u32,
-        height: u32,
-    );
-    pub(crate) fn oxide_focus_session_lock_surface(seat: *mut wlr::wlr_seat, surface: *mut c_void);
-    pub(crate) fn oxide_seat_clear_keyboard_focus(seat: *mut wlr::wlr_seat);
-    pub(crate) fn oxide_session_lock_surface_add_map(
-        surface: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_session_lock_surface_add_destroy(
-        surface: *mut c_void,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
     pub(crate) fn oxide_xdg_toplevel_surface(toplevel: *mut wlr::wlr_xdg_toplevel) -> *mut c_void;
 
     // Layer-shell (bars, panels, wallpaper). Layer surfaces and the scene
@@ -411,27 +337,12 @@ extern "C" {
     // xdg-decoration: force server-side mode so clients skip drawing their
     // own title bar. The decoration object stays opaque `*mut c_void`, same
     // treatment as the layer-shell surface above.
-    pub(crate) fn oxide_xdg_decoration_manager_add_new_toplevel_decoration(
-        manager: *mut wlr::wlr_xdg_decoration_manager_v1,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_xdg_toplevel_decoration_set_server_side(decoration: *mut c_void);
 
     // wlr-output-power-management-unstable-v1: wlroots owns the wire
     // protocol; we only react to `set_mode` and apply it via
     // oxide_output_set_powered.
-    pub(crate) fn oxide_output_power_manager_add_set_mode(
-        manager: *mut wlr::wlr_output_power_manager_v1,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
     // `event` is the set_mode signal's data (opaque — never reached through
     // an allowlisted function signature, so bindgen never sees its type).
-    pub(crate) fn oxide_output_power_set_mode_event_output(
-        event: *mut c_void,
-    ) -> *mut wlr::wlr_output;
-    pub(crate) fn oxide_output_power_set_mode_event_is_on(event: *mut c_void) -> bool;
     pub(crate) fn oxide_output_set_powered(output: *mut wlr::wlr_output, enabled: bool);
     // `transform` is a raw WL_OUTPUT_TRANSFORM_* value (0=normal, 1=90,
     // 2=180, 3=270, 4-7=flipped variants) rather than the wayland enum, so we

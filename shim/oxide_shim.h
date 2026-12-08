@@ -18,19 +18,13 @@ struct wlr_xdg_shell;
 struct wlr_xdg_toplevel;
 struct wlr_layer_shell_v1;
 struct wlr_layer_surface_v1;
-struct wlr_session_lock_manager_v1;
-struct wlr_session_lock_v1;
-struct wlr_session_lock_surface_v1;
 struct wlr_scene_layer_surface_v1;
-struct wlr_xdg_decoration_manager_v1;
 struct wlr_seat;
 struct wlr_input_device;
 struct wlr_cursor;
 struct wlr_pointer_gestures_v1;
 struct wlr_output_layout;
 struct wlr_session;
-struct wlr_output_power_manager_v1;
-struct wlr_output_power_v1_set_mode_event;
 struct wlr_renderer;
 struct wlr_allocator;
 struct oxide_listener;
@@ -64,39 +58,12 @@ typedef void (*oxide_gesture_callback)(void *userdata, uint32_t trigger);
 void *oxide_event_loop_add_timer(struct wl_event_loop *loop, int delay_ms,
         oxide_callback callback, void *userdata);
 void oxide_event_source_remove(void *source);
-// inotify for config live reload (shim/config_watch.c). `open` returns a
-// nonblocking fd or -1; `watch_dir` adds a directory watch; `drain` reads
-// every pending event and reports whether any could change the config (a
-// `.lua` file, a directory, or a queue overflow).
-int oxide_inotify_open(void);
-bool oxide_inotify_watch_dir(int fd, const char *path);
-bool oxide_inotify_drain(int fd);
 // Publish virtual-keyboard-unstable-v1 and attach each client-created virtual
 // keyboard to `seat`. Its keys are offered to `key_callback` like hardware
 // ones, flagged `is_virtual`; Rust decides whether they may trigger binds.
 void oxide_virtual_keyboard_setup(struct wl_display *display,
         struct wlr_seat *seat, oxide_key_callback key_callback,
         void *key_userdata);
-
-// keyboard-shortcuts-inhibit-v1 (shim/shortcuts_inhibit.c). `changed` runs
-// whenever a client starts or stops asking for all keys; Rust re-checks what
-// the focused window gets.
-struct oxide_shortcuts_inhibit;
-struct oxide_shortcuts_inhibit *oxide_shortcuts_inhibit_setup(
-        struct wl_display *display, oxide_callback changed, void *userdata);
-// Whether a new request is granted straight away (`oxin.shortcuts_inhibit`).
-void oxide_shortcuts_inhibit_set_grant(struct oxide_shortcuts_inhibit *ctx,
-        bool grant);
-// Whether the surface with keyboard focus has a granted request.
-bool oxide_shortcuts_inhibited(struct oxide_shortcuts_inhibit *ctx,
-        struct wlr_seat *seat);
-// Grant or withdraw the focused surface's request; false when it made none.
-bool oxide_shortcuts_inhibit_set(struct oxide_shortcuts_inhibit *ctx,
-        struct wlr_seat *seat, bool active);
-// Publish text-input-v3 and report whether the focused client has enabled a
-// text field. The callback data is 1 for visible and 0 for hidden.
-void oxide_text_input_setup(struct wl_display *display, struct wlr_seat *seat,
-        oxide_callback visibility_callback, void *userdata);
 
 // --- listener glue ---------------------------------------------------------
 struct oxide_listener *oxide_backend_add_new_output(
@@ -126,11 +93,6 @@ bool oxide_headless_remove_output(struct wlr_output *output);
 bool oxide_headless_ensure(struct wlr_backend *backend,
         struct wl_event_loop *loop);
 
-// What a program driving this session from outside needs (remote_access.c):
-// wlr-virtual-pointer (plugged into `cursor`), wlr and ext data-control, and
-// ext-image-copy-capture with its output capture source.
-void oxide_remote_access_setup(struct wl_display *display,
-        struct wlr_cursor *cursor);
 // Create an ordered child tree directly under the scene root. Rust calls this
 // once per z-layer at startup (bg_fallback, layer_bg, layer_bottom, normal,
 // layer_top, layer_overlay); creation order is paint order (later = on top).
@@ -371,20 +333,6 @@ struct oxide_listener *oxide_layer_surface_add_unmap(struct wlr_layer_surface_v1
 struct oxide_listener *oxide_layer_surface_add_destroy(struct wlr_layer_surface_v1 *ls,
         oxide_callback callback, void *userdata);
 
-// --- xdg-decoration (server-side window decoration negotiation) ------------
-//
-// The manager global is created directly from Rust via bindgen's
-// wlr_xdg_decoration_manager_v1_create binding (same pattern as
-// wlr_xdg_shell_create) — no shim wrapper needed for a plain creation call.
-
-struct oxide_listener *oxide_xdg_decoration_manager_add_new_toplevel_decoration(
-        struct wlr_xdg_decoration_manager_v1 *manager, oxide_callback callback,
-        void *userdata);
-// Force server-side mode: the client stops drawing its own title bar/border.
-// We draw nothing in its place (bare windows), so this is a one-shot,
-// fire-and-forget call — no per-decoration state to track or clean up.
-void oxide_xdg_toplevel_decoration_set_server_side(void *decoration);
-
 // --- seat & input ----------------------------------------------------------
 // Create the wl_seat global; returns the seat so Rust can wire input/focus.
 struct wlr_seat *oxide_seat_create(struct wl_display *display, const char *name);
@@ -453,61 +401,6 @@ void oxide_cursor_set_focus_follows_mouse(struct wlr_cursor *cursor, bool on);
 // Disable compositor gestures and cancel active touch sequences while locked;
 // restore the configured gesture mask when unlocked.
 void oxide_cursor_set_locked(struct wlr_cursor *cursor, bool locked);
-
-// --- ext-session-lock-v1 ---------------------------------------------------
-struct wlr_session_lock_manager_v1 *oxide_session_lock_manager_create(
-        struct wl_display *display);
-struct oxide_listener *oxide_session_lock_manager_add_new_lock(
-        struct wlr_session_lock_manager_v1 *manager,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_session_lock_add_new_surface(
-        struct wlr_session_lock_v1 *lock,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_session_lock_add_unlock(
-        struct wlr_session_lock_v1 *lock,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_session_lock_add_destroy(
-        struct wlr_session_lock_v1 *lock,
-        oxide_callback callback, void *userdata);
-void oxide_session_lock_send_locked(struct wlr_session_lock_v1 *lock);
-void oxide_session_lock_reject(struct wlr_session_lock_v1 *lock);
-struct wlr_output *oxide_session_lock_surface_output(
-        struct wlr_session_lock_surface_v1 *surface);
-struct wlr_scene_tree *oxide_scene_session_lock_surface_create(
-        struct wlr_scene_tree *parent,
-        struct wlr_session_lock_surface_v1 *surface);
-void oxide_session_lock_surface_configure(
-        struct wlr_session_lock_surface_v1 *surface,
-        uint32_t width, uint32_t height);
-void oxide_focus_session_lock_surface(struct wlr_seat *seat,
-        struct wlr_session_lock_surface_v1 *surface);
-void oxide_seat_clear_keyboard_focus(struct wlr_seat *seat);
-struct oxide_listener *oxide_session_lock_surface_add_map(
-        struct wlr_session_lock_surface_v1 *surface,
-        oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_session_lock_surface_add_destroy(
-        struct wlr_session_lock_surface_v1 *surface,
-        oxide_callback callback, void *userdata);
-
-// --- wlr-output-power-management-unstable-v1 --------------------------------
-//
-// wlroots implements the whole wire protocol (get_output_power, set_mode,
-// the mode/failed events it echoes back) itself; we only react to its
-// `set_mode` signal and actually flip the output via oxide_output_set_powered
-// above. The manager global is created directly from Rust via bindgen's
-// wlr_output_power_manager_v1_create binding (same pattern as
-// wlr_layer_shell_v1_create) — no shim wrapper needed for a plain creation
-// call.
-
-struct oxide_listener *oxide_output_power_manager_add_set_mode(
-        struct wlr_output_power_manager_v1 *manager,
-        oxide_callback callback, void *userdata);
-// Accessors for the set_mode event (`data` in the callback above).
-struct wlr_output *oxide_output_power_set_mode_event_output(
-        struct wlr_output_power_v1_set_mode_event *event);
-// True for ZWLR_OUTPUT_POWER_V1_MODE_ON, false for ...MODE_OFF.
-bool oxide_output_power_set_mode_event_is_on(
-        struct wlr_output_power_v1_set_mode_event *event);
 
 // Window border (shim/border.c): a `width`-pixel frame in color r,g,b just
 // outside `xdg_toplevel`'s window box, its corners rounded by `radius` to

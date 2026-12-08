@@ -14,8 +14,9 @@ explicitly reset between fork and exec. Two things survive exec:
   blocked, so a plain `kill -TERM` to a 0xin-spawned client sat pending
   forever (`SigBlk 0x4002` in /proc/PID/status).
 
-Fix: `oxide_reset_child_signals()` in `shim/core.c` — `SIGCHLD → SIG_DFL` +
-`sigprocmask(SIG_SETMASK, empty)` — called via `Command::pre_exec` from
+Fix: `keybindings::reset_child_signals()` (once `oxide_reset_child_signals()` in
+`shim/core.c`) — `SIGCHLD → SIG_DFL` + `sigprocmask(SIG_SETMASK, empty)` —
+called via `Command::pre_exec` from `keybindings::reset_signals`.
 The same helper removes `LD_LIBRARY_PATH` from children. A standalone profile
 may need a private sysroot to load 0xin itself, but allowing that path to
 override application libraries made Firefox ESR crash during startup.

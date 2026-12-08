@@ -33,10 +33,13 @@ mod lua;
 mod output;
 mod output_power;
 mod reload;
+mod remote_access;
 mod render;
 mod scratchpad;
 mod session_lock;
+mod shortcuts_inhibit;
 mod state;
+mod text_input;
 mod tile_drag;
 mod tile_resize;
 mod tiling;
@@ -45,15 +48,12 @@ mod wallpaper;
 mod wl;
 mod workspaces;
 
-use decoration::handle_new_decoration;
 use ffi::*;
 use input::{
     handle_click_focus, handle_double_tap, handle_gesture, handle_grab_button, handle_grab_motion,
     handle_new_input,
 };
-use keybindings::{
-    handle_keybinding, handle_shortcuts_inhibit_changed, handle_text_input_visibility,
-};
+use keybindings::handle_keybinding;
 use layer_shell::handle_new_layer_surface;
 use lua::link::LuaLink;
 use output::{handle_new_output, handle_session_active};
@@ -286,7 +286,7 @@ fn main() {
         let server_ptr = &mut server as *mut Server as *mut c_void;
         // Focused clients use the standard text-input-v3 protocol to request
         // whichever OSK the profile configured (wvkbd today, replaceable later).
-        oxide_text_input_setup(display, seat, handle_text_input_visibility, server_ptr);
+        text_input::setup(display, seat, server_ptr);
         // On-screen keyboards (e.g. wvkbd) and remote-desktop servers create
         // virtual keyboards for this seat. Their keys go to seat focus, and
         // trigger bindings only with `oxin.virtual_keyboard_binds`.
@@ -294,12 +294,7 @@ fn main() {
         // keyboard-shortcuts-inhibit-v1: a remote-desktop viewer or VM window
         // asks for every key while focused (`oxin.action.pass_keys` is the
         // way back out).
-        server.shortcuts_inhibit =
-            oxide_shortcuts_inhibit_setup(display, handle_shortcuts_inhibit_changed, server_ptr);
-        oxide_shortcuts_inhibit_set_grant(
-            server.shortcuts_inhibit,
-            server.config.shortcuts_inhibit,
-        );
+        server.shortcuts_inhibit = shortcuts_inhibit::setup(display, server_ptr);
         oxide_backend_add_new_output(backend, handle_new_output, server_ptr);
         oxide_backend_add_new_input(backend, handle_new_input, server_ptr);
         // Keep Rust's focused-window bookkeeping in sync with focus the
@@ -347,12 +342,7 @@ fn main() {
 
         // xdg-decoration: force server-side mode on every toplevel so clients
         // skip drawing their own CSD title bar. We draw nothing in its place.
-        let decoration_manager = wlr::wlr_xdg_decoration_manager_v1_create(display);
-        oxide_xdg_decoration_manager_add_new_toplevel_decoration(
-            decoration_manager,
-            handle_new_decoration,
-            server_ptr,
-        );
+        decoration::setup(display);
 
         // wlr-layer-shell-unstable-v1: the global bars/panels/wallpaper (e.g.
         // quickshell, hyprpaper) bind to place themselves in a z-layer above
@@ -377,7 +367,7 @@ fn main() {
         // For programs that drive the session from outside — a remote-desktop
         // server, a clipboard manager, wl-clipboard: a virtual pointer, the
         // clipboard without focus (data-control), and ext-image-copy-capture.
-        oxide_remote_access_setup(display, cursor);
+        remote_access::setup(display, cursor);
 
         // xdg-output: without this, screenshot tools can't learn each
         // output's logical position/size (grim fails with a 0x0 capture) —

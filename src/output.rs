@@ -171,7 +171,7 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
     refresh(server);
     if server.outputs.is_empty() {
         if !server.locked {
-            oxide_seat_clear_keyboard_focus(server.seat);
+            wlr::wlr_seat_keyboard_clear_focus(server.seat);
         }
     } else {
         // The first remaining output took the workspaces; the cursor goes to

@@ -87,10 +87,10 @@ pub(crate) struct Server {
     pub(crate) layers: Vec<*mut LayerSurface>,
     pub(crate) lock_surfaces: Vec<*mut LockSurface>,
     pub(crate) locked: bool,
-    pub(crate) active_lock: *mut c_void,
-    pub(crate) lock_new_surface_listener: *mut ShimListener,
-    pub(crate) lock_unlock_listener: *mut ShimListener,
-    pub(crate) lock_destroy_listener: *mut ShimListener,
+    pub(crate) active_lock: *mut wlr::wlr_session_lock_v1,
+    pub(crate) lock_new_surface_listener: *mut crate::wl::Listener,
+    pub(crate) lock_unlock_listener: *mut crate::wl::Listener,
+    pub(crate) lock_destroy_listener: *mut crate::wl::Listener,
     /// The workspaces that exist (see `Workspaces`); each belongs to one
     /// output and is shown on at most that one.
     pub(crate) workspaces: Workspaces,
@@ -160,9 +160,8 @@ pub(crate) struct Server {
     /// Scratchpads spawned whose window has not mapped yet, and when: a
     /// second toggle in that time would otherwise start a second copy.
     pub(crate) scratchpad_spawning: Vec<(String, std::time::Instant)>,
-    /// keyboard-shortcuts-inhibit-v1 (opaque — `struct
-    /// oxide_shortcuts_inhibit*`, see shim/shortcuts_inhibit.c).
-    pub(crate) shortcuts_inhibit: *mut c_void,
+    /// keyboard-shortcuts-inhibit-v1's requests (src/shortcuts_inhibit.rs).
+    pub(crate) shortcuts_inhibit: *mut wlr::wlr_keyboard_shortcuts_inhibit_manager_v1,
     /// Whether keys passing through to the focused window was last reported
     /// as on (`keybindings::report_pass_keys`), so only changes are.
     pub(crate) pass_keys_reported: bool,
@@ -400,7 +399,7 @@ pub(crate) struct LayerSurface {
 
 pub(crate) struct LockSurface {
     pub(crate) server: *mut Server,
-    pub(crate) lock_surface: *mut c_void,
-    pub(crate) map_listener: *mut ShimListener,
-    pub(crate) destroy_listener: *mut ShimListener,
+    pub(crate) lock_surface: *mut wlr::wlr_session_lock_surface_v1,
+    pub(crate) map_listener: *mut crate::wl::Listener,
+    pub(crate) destroy_listener: *mut crate::wl::Listener,
 }

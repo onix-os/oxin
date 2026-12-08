@@ -115,13 +115,10 @@ pub(crate) unsafe fn set_keyboard_visible(server: &mut Server, visible: bool) {
 
 /// Standard text-input-v3 clients reach the same provider-neutral keyboard
 /// controller as manual gestures. `data` is the boolean encoded by the shim.
-pub(crate) unsafe extern "C" fn handle_text_input_visibility(
-    userdata: *mut c_void,
-    data: *mut c_void,
-) {
-    let server = &mut *(userdata as *mut Server);
-    let visible = data as usize != 0 && !server.locked;
-    set_keyboard_visible(server, visible);
+/// Whether the focused client has a text field enabled (src/text_input.rs):
+/// show the on-screen keyboard for it, never over the lock screen.
+pub(crate) unsafe fn text_input_changed(server: &mut Server, enabled: bool) {
+    set_keyboard_visible(server, enabled && !server.locked);
 }
 
 /// Arrange for a spawned client to start with clean process state. The
@@ -277,8 +274,7 @@ fn bind_allowed(action: &Action, passing: bool) -> bool {
 /// (keyboard-shortcuts-inhibit, granted), or `pass_keys` was pressed in it.
 pub(crate) unsafe fn pass_keys_active(server: &Server) -> bool {
     let flagged = !server.focused_tl.is_null() && (*server.focused_tl).pass_keys;
-    let asked = !server.shortcuts_inhibit.is_null()
-        && oxide_shortcuts_inhibited(server.shortcuts_inhibit, server.seat);
+    let asked = crate::shortcuts_inhibit::inhibited(server);
     flagged || asked
 }
 
@@ -294,7 +290,7 @@ unsafe fn toggle_pass_keys(server: &mut Server) {
     let on = !pass_keys_active(server);
     // Cleared either way, so a flag and a request can never disagree.
     (*tl).pass_keys = false;
-    if !oxide_shortcuts_inhibit_set(server.shortcuts_inhibit, server.seat, on) {
+    if !crate::shortcuts_inhibit::set(server, on) {
         (*tl).pass_keys = on;
     }
     report_pass_keys(server);
@@ -314,13 +310,6 @@ pub(crate) unsafe fn report_pass_keys(server: &mut Server) {
 }
 
 /// A client started or stopped asking for every key.
-pub(crate) unsafe extern "C" fn handle_shortcuts_inhibit_changed(
-    userdata: *mut c_void,
-    _data: *mut c_void,
-) {
-    report_pass_keys(&mut *(userdata as *mut Server));
-}
-
 unsafe extern "C" fn handle_hold_timer(userdata: *mut c_void, source: *mut c_void) {
     let server = &mut *(userdata as *mut Server);
     let source = source as *mut crate::wl::Source;

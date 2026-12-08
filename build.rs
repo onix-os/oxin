@@ -103,7 +103,7 @@ fn main() {
 
     // And ext-image-copy-capture-v1, from wayland-protocols' staging set:
     // wlroots' wlr_ext_image_copy_capture_v1.h #includes its generated
-    // header too. Only the shim sees it (shim/remote_access.c), not bindgen.
+    // header too (src/remote_access.rs).
     let image_copy_xml =
         format!("{protocols_dir}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml");
     let image_copy_header = out_dir.join("ext-image-copy-capture-v1-protocol.h");
@@ -141,20 +141,13 @@ fn main() {
         "shim/output.c",
         "shim/xdg_shell.c",
         "shim/layer_shell.c",
-        "shim/session_lock.c",
-        "shim/output_power.c",
-        "shim/decoration.c",
         "shim/keyboard_seat.c",
         "shim/pointer.c",
         "shim/pointer_gestures.c",
         "shim/touch_gestures.c",
         "shim/touch_multi.c",
         "shim/touch_events.c",
-        "shim/text_input.c",
         "shim/border.c",
-        "shim/config_watch.c",
-        "shim/shortcuts_inhibit.c",
-        "shim/remote_access.c",
     ];
     let mut shim = cc::Build::new();
     shim.files(shim_files);
@@ -191,10 +184,13 @@ fn main() {
         .allowlist_function("wlr_.*|wl_.*|xkb_.*|pixman_region32_.*")
         .allowlist_type("wlr_.*|wl_.*|xkb_.*")
         .allowlist_var("WLR_.*|WL_.*|XKB_.*")
-        // The libc pieces spawning needs (see keybindings::reset_child_signals),
-        // from the system headers so glibc and musl each get their own layout.
+        // The libc pieces 0xin needs, from the system headers so glibc and
+        // musl each get their own layout: signals for spawning (see
+        // keybindings::reset_child_signals), inotify for config reload.
         .allowlist_function("signal|sigemptyset|sigprocmask")
         .allowlist_var("SIGCHLD|SIGINT|SIGTERM|SIG_SETMASK")
+        .allowlist_function("inotify_init1|inotify_add_watch|read")
+        .allowlist_var("IN_.*")
         .layout_tests(false)
         .generate()
         .expect("bindgen failed to generate wlroots bindings");

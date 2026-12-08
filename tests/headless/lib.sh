@@ -1,7 +1,7 @@
 # Helpers for the scenario scripts. A scenario runs as 0xin's first client
 # (WAYLAND_DISPLAY points at that 0xin); run.sh sets OUT (this run's
-# directory), TESTS (tests/headless), VPTR (tools/vptr, built), CONFIG (the
-# config 0xin was started with) and VARIANT (see run.sh).
+# directory), TESTS (tests/headless), VPTR and GRABKEYS (tools/, built),
+# CONFIG (the config 0xin was started with) and VARIANT (see run.sh).
 
 # Clients must not inherit the NVIDIA libraries a GPU run starts 0xin with.
 unset LD_LIBRARY_PATH __EGL_VENDOR_LIBRARY_FILENAMES GBM_BACKENDS_PATH

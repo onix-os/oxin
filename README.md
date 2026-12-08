@@ -74,10 +74,10 @@ The split is deliberate:
 
 - **Rust owns all policy** — the window list, tiling layout, workspaces, keybindings,
   config, and overall flow (`src/main.rs`, `src/config/`, `src/lua/`).
-- **A thin C shim** (`shim/oxide_shim.{c,h}`) owns the parts that are awkward or
-  unsafe to model through FFI: the wlroots `wl_listener`/`wl_signal` glue (intrusive
-  linked lists) and anything that needs to read wlroots struct fields directly. It
-  exposes clean `(userdata, data)` callbacks to Rust.
+- **A shrinking C shim** (`shim/`) still holds the wlroots glue for the parts not
+  yet moved to Rust: outputs, borders, xdg-shell and layer-shell, keyboard, pointer
+  and touch. Everything else talks to wlroots from Rust: `bindgen` gives it the real
+  struct layouts, and it listens to wlroots signals itself (`src/wl.rs`).
 - **wlroots** is the C library doing the heavy lifting (DRM/KMS modesetting, libinput,
   the scene graph, protocol plumbing). We bind to it with `bindgen` + the shim, and
   only replace the parts 0xin needs to do differently: frames are drawn by 0xin's
@@ -605,7 +605,8 @@ reappear correctly.
 | `src/reload.rs`, `src/config_watch.rs` | Live config reload, and the inotify watcher that triggers it on save |
 | `src/render/`             | 0xin's own GLES2 renderer: draws each output frame         |
 | `src/bin/0xinctl.rs`      | Runtime control command                                    |
-| `shim/oxide_shim.{c,h}` | Thin C shim: wlroots listener glue + struct access        |
+| `src/wl.rs`               | Listening to wlroots signals; event-loop fd and timer sources |
+| `shim/`                   | What is left of the C shim (being moved to Rust)           |
 | `build.rs`, `wrapper.h`   | The FFI pipeline (pkg-config, wayland-scanner, cc, bindgen) |
 | `notes/`                  | Architecture, toolchain, and run/verify notes (working reference) |
 | `docs/`, `book.toml`      | The mdBook doc site source — narrative chapters + phase build log |

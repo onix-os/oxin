@@ -1,12 +1,11 @@
 //! Reload the config when it is saved (Stage 31).
 //!
-//! The directories come from `lua::plugins::watch_dirs`; the inotify records
-//! are read in the shim (`shim/config_watch.c`). A save is rarely one event —
+//! The directories come from `lua::plugins::watch_dirs`, watched with
+//! inotify. A save is rarely one event —
 //! an editor writes a temporary, renames it over the original, and may touch a
 //! backup on the way — so events only arm a short timer, and the reload runs
 //! once things have been quiet for `DEBOUNCE_MS`.
 
-use crate::ffi::{oxide_inotify_drain, oxide_inotify_open, oxide_inotify_watch_dir};
 use crate::lua::{plugins, session};
 use crate::state::Server;
 use crate::wlr;
@@ -24,7 +23,7 @@ pub(crate) unsafe fn setup(
     event_loop: *mut wlr::wl_event_loop,
     userdata: *mut c_void,
 ) -> Result<(), String> {
-    let fd = oxide_inotify_open();
+    let fd = wlr::inotify_init1((wlr::IN_NONBLOCK | wlr::IN_CLOEXEC) as i32);
     if fd < 0 {
         return Err("cannot open inotify".into());
     }
@@ -53,12 +52,61 @@ fn watch(server: &Server) -> usize {
         let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
             continue;
         };
+        // Directories, not files: editors save by writing a temporary and
+        // renaming it over the original, which a watch on the file would lose.
+        let mask = wlr::IN_CLOSE_WRITE
+            | wlr::IN_MOVED_TO
+            | wlr::IN_MOVED_FROM
+            | wlr::IN_CREATE
+            | wlr::IN_DELETE
+            | wlr::IN_ONLYDIR;
         // SAFETY: a valid fd and a NUL-terminated path.
-        if unsafe { oxide_inotify_watch_dir(fd.as_raw_fd(), path.as_ptr()) } {
+        if unsafe { wlr::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) } >= 0 {
             watched += 1;
         }
     }
     watched
+}
+
+/// Read every pending inotify record from `fd`; whether any could change the
+/// config.
+unsafe fn drain(fd: i32) -> bool {
+    let mut buf = [0u8; 4096];
+    let mut relevant = false;
+    loop {
+        let len = wlr::read(fd, buf.as_mut_ptr() as *mut c_void, buf.len() as _);
+        if len <= 0 {
+            // EAGAIN: drained. Anything else: nothing more to read either.
+            return relevant;
+        }
+        relevant |= any_relevant(&buf[..len as usize]);
+    }
+}
+
+/// Whether any of the inotify records in `records` could change the config:
+/// a `.lua` file, a directory (created or removed, maybe a `plugin/` that
+/// changes what there is to watch), or a lost queue (which may have hidden a
+/// save). Each record is a `struct inotify_event` (wd, mask, cookie, len)
+/// followed by `len` bytes of NUL-padded name.
+fn any_relevant(records: &[u8]) -> bool {
+    const HEADER: usize = 16;
+    let field = |at: usize| u32::from_ne_bytes(records[at..at + 4].try_into().unwrap());
+    let mut at = 0;
+    let mut relevant = false;
+    while at + HEADER <= records.len() {
+        let mask = field(at + 4);
+        let len = field(at + 12) as usize;
+        let end = (at + HEADER + len).min(records.len());
+        let name = &records[at + HEADER..end];
+        let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
+        if mask & (wlr::IN_Q_OVERFLOW | wlr::IN_ISDIR) != 0
+            || (name.len() > 4 && name.ends_with(b".lua"))
+        {
+            relevant = true;
+        }
+        at = end;
+    }
+    relevant
 }
 
 unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) {
@@ -66,7 +114,7 @@ unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) 
     let Some(fd) = &server.watch_fd else {
         return;
     };
-    if !oxide_inotify_drain(fd.as_raw_fd()) {
+    if !drain(fd.as_raw_fd()) {
         return;
     }
     // Restart the quiet period: only the last event of a burst reloads.
@@ -97,4 +145,54 @@ unsafe extern "C" fn handle_timer(userdata: *mut c_void, source: *mut c_void) {
     // with the config it had.
     let _ = crate::reload::reload(server);
     watch(server);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One inotify record as the kernel writes it: the name padded with NULs.
+    fn record(mask: u32, name: &str) -> Vec<u8> {
+        let padded = if name.is_empty() {
+            0
+        } else {
+            (name.len() + 1).next_multiple_of(16)
+        };
+        let mut r = Vec::new();
+        r.extend_from_slice(&1i32.to_ne_bytes()); // wd
+        r.extend_from_slice(&mask.to_ne_bytes());
+        r.extend_from_slice(&0u32.to_ne_bytes()); // cookie
+        r.extend_from_slice(&(padded as u32).to_ne_bytes());
+        r.extend_from_slice(name.as_bytes());
+        r.resize(16 + padded, 0);
+        r
+    }
+
+    #[test]
+    fn lua_files_directories_and_overflow_count() {
+        assert!(any_relevant(&record(wlr::IN_CLOSE_WRITE, "init.lua")));
+        assert!(any_relevant(&record(
+            wlr::IN_CREATE | wlr::IN_ISDIR,
+            "plugin"
+        )));
+        assert!(any_relevant(&record(wlr::IN_Q_OVERFLOW, "")));
+    }
+
+    #[test]
+    fn other_files_do_not() {
+        assert!(!any_relevant(&record(wlr::IN_CLOSE_WRITE, "init.lua~")));
+        assert!(!any_relevant(&record(wlr::IN_MOVED_FROM, ".init.lua.swp")));
+        assert!(!any_relevant(&record(wlr::IN_CREATE, ".lua")));
+        assert!(!any_relevant(&[]));
+    }
+
+    #[test]
+    fn finds_a_save_among_other_records() {
+        // An editor's save: a backup, a temporary, then the rename.
+        let mut burst = record(wlr::IN_CREATE, "init.lua~");
+        burst.extend(record(wlr::IN_CLOSE_WRITE, "4913"));
+        burst.extend(record(wlr::IN_MOVED_TO, "init.lua"));
+        assert!(any_relevant(&burst));
+        assert!(!any_relevant(&burst[..burst.len() - 32]));
+    }
 }

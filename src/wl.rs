@@ -23,19 +23,44 @@ pub(crate) struct Listener {
     listener: wlr::wl_listener,
     callback: Callback,
     userdata: *mut c_void,
+    once: bool,
 }
 
 unsafe extern "C" fn notify(listener: *mut wlr::wl_listener, data: *mut c_void) {
     let l = listener as *mut Listener;
     let (callback, userdata) = ((*l).callback, (*l).userdata);
+    if (*l).once {
+        remove(l);
+    }
     callback(userdata, data);
 }
 
-/// Listen to `signal`, for as long as the object owning it lives.
+/// Listen to `signal`, until `remove`d. That must happen by the time the
+/// object owning the signal is destroyed: wlroots asserts that a destroyed
+/// object's signals have no listeners left.
 pub(crate) unsafe fn listen(
     signal: *mut wlr::wl_signal,
     callback: Callback,
     userdata: *mut c_void,
+) -> *mut Listener {
+    add(signal, callback, userdata, false)
+}
+
+/// Listen to `signal` for one emission: the listener is gone before
+/// `callback` runs. For a destroy signal, so the handler needn't remove it.
+pub(crate) unsafe fn listen_once(
+    signal: *mut wlr::wl_signal,
+    callback: Callback,
+    userdata: *mut c_void,
+) -> *mut Listener {
+    add(signal, callback, userdata, true)
+}
+
+unsafe fn add(
+    signal: *mut wlr::wl_signal,
+    callback: Callback,
+    userdata: *mut c_void,
+    once: bool,
 ) -> *mut Listener {
     let l = Box::into_raw(Box::new(Listener {
         listener: wlr::wl_listener {
@@ -47,10 +72,34 @@ pub(crate) unsafe fn listen(
         },
         callback,
         userdata,
+        once,
     }));
     // `wl_signal_add` is a static inline: append to the listener list.
     wlr::wl_list_insert((*signal).listener_list.prev, &mut (*l).listener.link);
     l
+}
+
+/// Stop listening and free the listener; null is a no-op. Fine from inside
+/// its own callback (wlroots emits with `wl_signal_emit_mutable`).
+pub(crate) unsafe fn remove(l: *mut Listener) {
+    if l.is_null() {
+        return;
+    }
+    wlr::wl_list_remove(&mut (*l).listener.link);
+    drop(Box::from_raw(l));
+}
+
+/// The items on the `wl_list` at `head`, front to back, each holding its
+/// link `link_offset` bytes in (`std::mem::offset_of!`). What C's
+/// `wl_list_for_each` walks; a snapshot, so the list may change meanwhile.
+pub(crate) unsafe fn items<T>(head: *mut wlr::wl_list, link_offset: usize) -> Vec<*mut T> {
+    let mut items = Vec::new();
+    let mut link = (*head).next;
+    while link != head {
+        items.push((link as *mut u8).sub(link_offset) as *mut T);
+        link = (*link).next;
+    }
+    items
 }
 
 /// A readable-fd or timer source: our callback, and the source to remove.

@@ -19,7 +19,7 @@
 //!
 //! Workspace numbers are 0-based in here and 1-based wherever a user sees one.
 
-use crate::ffi::{oxide_cursor_warp, oxide_focus_toplevel, oxide_seat_clear_keyboard_focus};
+use crate::ffi::{oxide_cursor_warp, oxide_focus_toplevel};
 use crate::state::{Server, Toplevel, Workspace, MAX_WORKSPACE};
 use crate::tiling::{active_output, refresh, tree_track, tree_untrack};
 
@@ -250,7 +250,7 @@ pub(crate) unsafe fn focus_windows_of(server: &mut Server, id: usize) {
     let ws = &server.workspaces[id];
     match ws.windows.get(ws.focused) {
         Some(&tl) => oxide_focus_toplevel(server.seat, (*tl).xdg_toplevel),
-        None => oxide_seat_clear_keyboard_focus(server.seat),
+        None => crate::wlr::wlr_seat_keyboard_clear_focus(server.seat),
     }
 }
 

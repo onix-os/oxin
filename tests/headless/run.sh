@@ -34,7 +34,7 @@ if [ -z "${OXIN_BIN:-}" ]; then
 fi
 
 # Clients and tools from nixpkgs (none of them need to be installed).
-for pkg in foot grim wlrctl wtype swaybg swaylock weston gtk3.dev; do
+for pkg in foot grim wlrctl wtype swaybg swaylock gtk3.dev wlopm wl-clipboard; do
     path=$(nix build --no-link --print-out-paths "nixpkgs#$pkg" 2>/dev/null | tail -1)
     [ -n "$path" ] || { echo "cannot get nixpkgs#$pkg" >&2; exit 1; }
     PATH="$path/bin:$PATH"
@@ -42,18 +42,31 @@ done
 PATH="$repo/target/debug:$PATH"
 export PATH
 
-# tools/vptr: a virtual pointer that can hold a button.
-vptr=$out_root/bin/vptr
-if [ ! -x "$vptr" ] || [ "$repo/tools/vptr.c" -nt "$vptr" ]; then
-    proto=$(nix build --no-link --print-out-paths nixpkgs#wlr-protocols | tail -1)
-    xml=$proto/share/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml
-    gen=$out_root/vptr-gen
+# Test clients from tools/, built when their source changes: vptr (a virtual
+# pointer that can hold a button) and grabkeys (a window that asks for every
+# key). Each is NAME.c plus the client code of the protocols it speaks, given
+# as "header-name:protocol.xml".
+build_tool() {
+    local name=$1 bin=$out_root/bin/$1 gen=$out_root/$1-gen
+    shift
+    [ -x "$bin" ] && [ ! "$repo/tools/$name.c" -nt "$bin" ] && return 0
     mkdir -p "$gen"
-    wayland-scanner client-header "$xml" "$gen/vp.h"
-    wayland-scanner private-code "$xml" "$gen/vp.c"
-    cc -I"$gen" -o "$vptr" "$repo/tools/vptr.c" "$gen/vp.c" \
-        $(pkg-config --cflags --libs wayland-client) || exit 1
-fi
+    local sources=() spec
+    for spec in "$@"; do
+        wayland-scanner client-header "${spec#*:}" "$gen/${spec%%:*}.h" || return 1
+        wayland-scanner private-code "${spec#*:}" "$gen/${spec%%:*}.c" || return 1
+        sources+=("$gen/${spec%%:*}.c")
+    done
+    cc -I"$gen" -o "$bin" "$repo/tools/$name.c" "${sources[@]}" \
+        $(pkg-config --cflags --libs wayland-client)
+}
+wlr_proto=$(nix build --no-link --print-out-paths nixpkgs#wlr-protocols | tail -1)/share/wlr-protocols
+wl_proto=$(pkg-config --variable=pkgdatadir wayland-protocols)
+build_tool vptr "vp:$wlr_proto/unstable/wlr-virtual-pointer-unstable-v1.xml" || exit 1
+build_tool grabkeys "xdg-shell:$wl_proto/stable/xdg-shell/xdg-shell.xml" \
+    "inhibit:$wl_proto/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml" \
+    || exit 1
+vptr=$out_root/bin/vptr
 
 # The GPU: point 0xin (only) at the host's NVIDIA EGL/GBM libraries, which
 # nixpkgs' Mesa can't drive.
@@ -90,7 +103,8 @@ run_one() {
     env "${gpu_env[@]}" WAYLAND_DISPLAY= WLR_BACKENDS=headless \
         WLR_HEADLESS_OUTPUTS="$outputs" WLR_RENDERER="$backend_renderer" \
         OXIN_RENDERER="$renderer" OXIN_CONFIG="$dir/init.lua" \
-        OUT="$dir" TESTS="$here" VPTR="$vptr" CONFIG="$dir/init.lua" \
+        OUT="$dir" TESTS="$here" VPTR="$vptr" GRABKEYS="$out_root/bin/grabkeys" \
+        CONFIG="$dir/init.lua" \
         VARIANT="$variant" \
         timeout 120 "$bin" "$script" > "$dir/0xin.log" 2>&1
     if grep -qE "panicked|Assertion .* failed|dumped core" "$dir/0xin.log"; then
