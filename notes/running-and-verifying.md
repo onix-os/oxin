@@ -106,6 +106,11 @@ Then read the PNG (our window is a solid-color rect) and grep the log for our
   screenshots it directly: see the next section.
 
 ## Scripted headless checks (verified 2026-12-01)
+The checks below are kept as scenarios: `tests/headless/run.sh [scenario ...]` runs
+them all (or the named ones) and prints ok/FAIL per scenario; `GPU=1` adds the
+renderer A/B, `OXIN_BIN=<build>` tests another build. Results and screenshots land in
+`target/headless/<scenario>/`. The recipe they're built on:
+
 0xin speaks screencopy and the virtual keyboard/pointer protocols, so a run can be
 driven and checked with no screen at all:
 
