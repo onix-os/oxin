@@ -59,19 +59,8 @@ typedef bool (*oxide_grab_motion_callback)(void *userdata, double cx,
         double cy);
 typedef void (*oxide_gesture_callback)(void *userdata, uint32_t trigger);
 
-// --- toolchain / logging ---------------------------------------------------
-const char *oxide_wlroots_version(void);
-void oxide_log_init(void);
-
-// Resolve a key name (case-insensitive, e.g. "Return"/"q"/"1") to an xkb keysym
-// for the config parser. Returns 0 for an unknown name.
-uint32_t oxide_keysym_from_name(const char *name);
-
-// Terminate the display loop on SIGINT/SIGTERM (graceful shutdown).
-void oxide_setup_signals(struct wl_event_loop *loop, struct wl_display *display);
-// Call `callback(userdata, NULL)` whenever fd becomes readable.
-void *oxide_event_loop_add_readable(struct wl_event_loop *loop, int fd,
-        oxide_callback callback, void *userdata);
+// A one-shot timer for the C files (the touch code); Rust has its own
+// (src/wl.rs). The callback gets the timer, to remove once done.
 void *oxide_event_loop_add_timer(struct wl_event_loop *loop, int delay_ms,
         oxide_callback callback, void *userdata);
 void oxide_event_source_remove(void *source);
@@ -82,11 +71,6 @@ void oxide_event_source_remove(void *source);
 int oxide_inotify_open(void);
 bool oxide_inotify_watch_dir(int fd, const char *path);
 bool oxide_inotify_drain(int fd);
-// Reset the compositor's signal state (ignored SIGCHLD, blocked INT/TERM) in
-// a forked child before exec, so clients start with clean signals. Must be
-// called from every spawn path's pre_exec.
-void oxide_reset_child_signals(void);
-
 // Publish virtual-keyboard-unstable-v1 and attach each client-created virtual
 // keyboard to `seat`. Its keys are offered to `key_callback` like hardware
 // ones, flagged `is_virtual`; Rust decides whether they may trigger binds.
@@ -113,14 +97,6 @@ bool oxide_shortcuts_inhibit_set(struct oxide_shortcuts_inhibit *ctx,
 // text field. The callback data is 1 for visible and 0 for hidden.
 void oxide_text_input_setup(struct wl_display *display, struct wlr_seat *seat,
         oxide_callback visibility_callback, void *userdata);
-
-// Switch to virtual terminal `vt` (1-based); no-op if `session` is NULL.
-void oxide_session_change_vt(struct wlr_session *session, unsigned vt);
-// Subscribe to session active changes (VT switch away/back). NULL if no session.
-struct oxide_listener *oxide_session_add_active(struct wlr_session *session,
-        oxide_callback callback, void *userdata);
-// True while the session owns the VT (false while switched away).
-bool oxide_session_is_active(struct wlr_session *session);
 
 // --- listener glue ---------------------------------------------------------
 struct oxide_listener *oxide_backend_add_new_output(

@@ -12,7 +12,9 @@ mod wlr {
         non_upper_case_globals,
         non_camel_case_types,
         non_snake_case,
-        dead_code
+        dead_code,
+        unnecessary_transmutes,
+        clippy::all
     )]
     include!(concat!(env!("OUT_DIR"), "/wlr_bindings.rs"));
 }
@@ -40,6 +42,7 @@ mod tile_resize;
 mod tiling;
 mod toplevel;
 mod wallpaper;
+mod wl;
 mod workspaces;
 
 use decoration::handle_new_decoration;
@@ -63,6 +66,31 @@ use std::process::Command;
 use std::ptr;
 use toplevel::{handle_keyboard_focus_change, handle_new_toplevel};
 
+/// SIGINT/SIGTERM end the session cleanly: delivered through the event
+/// loop's signalfd, so the handler is ordinary code, not a signal handler.
+/// Ignoring SIGCHLD makes the kernel reap spawned clients, which we never
+/// wait() for (`keybindings::reset_signals` undoes it in each child).
+unsafe fn setup_signals(event_loop: *mut wlr::wl_event_loop, display: *mut wlr::wl_display) {
+    unsafe extern "C" fn terminate(
+        _signal: std::os::raw::c_int,
+        data: *mut c_void,
+    ) -> std::os::raw::c_int {
+        wlr::wl_display_terminate(data as *mut wlr::wl_display);
+        0
+    }
+    for signal in [wlr::SIGINT, wlr::SIGTERM] {
+        wlr::wl_event_loop_add_signal(
+            event_loop,
+            signal as i32,
+            Some(terminate),
+            display as *mut c_void,
+        );
+    }
+    // SIG_IGN is the handler value 1 on every Linux libc.
+    let ignore = std::mem::transmute::<usize, Option<unsafe extern "C" fn(std::os::raw::c_int)>>(1);
+    wlr::signal(wlr::SIGCHLD as i32, ignore);
+}
+
 fn main() {
     // Answered before anything else is touched. A version query must not need a
     // seat, a GPU or a display — `0xin --version` used to fall through to the
@@ -85,14 +113,15 @@ fn main() {
     }
 
     unsafe {
-        oxide_log_init();
+        // Debug verbosity, to stderr.
+        wlr::wlr_log_init(wlr::wlr_log_importance_WLR_DEBUG, None);
 
         // The display owns the event loop and (later) the client socket.
         let display = wlr::wl_display_create();
         let event_loop = wlr::wl_display_get_event_loop(display);
 
         // Quit gracefully on Ctrl-C / SIGTERM (via the loop's signalfd).
-        oxide_setup_signals(event_loop, display);
+        setup_signals(event_loop, display);
 
         // Autocreate picks a backend from the environment: a nested Wayland
         // window when we're inside a session, or DRM/KMS on a bare TTY. On DRM it
@@ -298,7 +327,13 @@ fn main() {
         );
         oxide_cursor_set_pointer_gestures(cursor, pointer_gestures);
         // Repaint outputs when we regain the VT (no-op when nested / no session).
-        oxide_session_add_active(session, handle_session_active, server_ptr);
+        if !session.is_null() {
+            wl::listen(
+                &mut (*session).events.active,
+                handle_session_active,
+                server_ptr,
+            );
+        }
 
         // ext-session-lock-v1: a locker receives exclusive input and renders
         // above the compositor-owned opaque fallback on every output.

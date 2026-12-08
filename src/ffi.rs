@@ -34,28 +34,9 @@ pub(crate) struct ShimListener {
 
 // Functions implemented in shim/oxide_shim.c.
 extern "C" {
-    pub(crate) fn oxide_log_init();
-    pub(crate) fn oxide_setup_signals(
-        loop_: *mut wlr::wl_event_loop,
-        display: *mut wlr::wl_display,
-    );
-    pub(crate) fn oxide_event_loop_add_readable(
-        loop_: *mut wlr::wl_event_loop,
-        fd: i32,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut c_void;
     pub(crate) fn oxide_inotify_open() -> i32;
     pub(crate) fn oxide_inotify_watch_dir(fd: i32, path: *const c_char) -> bool;
     pub(crate) fn oxide_inotify_drain(fd: i32) -> bool;
-    pub(crate) fn oxide_event_loop_add_timer(
-        loop_: *mut wlr::wl_event_loop,
-        delay_ms: i32,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut c_void;
-    pub(crate) fn oxide_event_source_remove(source: *mut c_void);
-    pub(crate) fn oxide_reset_child_signals();
     pub(crate) fn oxide_virtual_keyboard_setup(
         display: *mut wlr::wl_display,
         seat: *mut wlr::wlr_seat,
@@ -83,13 +64,6 @@ extern "C" {
         callback: ShimCallback,
         userdata: *mut c_void,
     );
-    pub(crate) fn oxide_session_change_vt(session: *mut wlr::wlr_session, vt: u32);
-    pub(crate) fn oxide_session_add_active(
-        session: *mut wlr::wlr_session,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_session_is_active(session: *mut wlr::wlr_session) -> bool;
     pub(crate) fn oxide_backend_add_new_output(
         backend: *mut wlr::wlr_backend,
         callback: ShimCallback,

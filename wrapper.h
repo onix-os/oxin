@@ -5,6 +5,9 @@
 #define WLR_USE_UNSTABLE
 
 #include <wayland-server-core.h>     // wl_display_*, wl_event_loop
+#include <signal.h>                  // signal masks for spawned clients
+#include <xkbcommon/xkbcommon.h>     // xkb_keysym_from_name
+#include <wlr/backend/session.h>     // wlr_session (VT switching)
 #include <wlr/backend.h>             // wlr_backend_autocreate/start/destroy
 #include <wlr/render/allocator.h>    // wlr_allocator_autocreate
 #include <wlr/render/wlr_renderer.h> // wlr_renderer_autocreate, init_wl_display

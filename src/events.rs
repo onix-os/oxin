@@ -3,7 +3,6 @@
 //! change (`EVENT>>DATA\n`, Hyprland `socket2` style) until it disconnects.
 //! `0xinctl events` is the bundled subscriber.
 
-use crate::ffi::oxide_event_loop_add_readable;
 use crate::state::Server;
 use crate::wlr;
 use std::env;
@@ -40,7 +39,7 @@ pub(crate) unsafe fn setup(
     let fd = listener.as_raw_fd();
     server.event_listener = Some(listener);
     server.event_path = Some(path.clone());
-    if oxide_event_loop_add_readable(event_loop, fd, handle_readable, userdata).is_null() {
+    if crate::wl::add_readable(event_loop, fd, handle_readable, userdata).is_null() {
         server.event_listener = None;
         server.event_path = None;
         fs::remove_file(&path).ok();

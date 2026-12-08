@@ -7,11 +7,6 @@
 
 use super::types::{MOD_ALT, MOD_CTRL, MOD_LOGO, MOD_SHIFT};
 use std::ffi::CString;
-use std::os::raw::c_char;
-
-extern "C" {
-    fn oxide_keysym_from_name(name: *const c_char) -> u32;
-}
 
 /// Parse a modifier spec like `SUPER SHIFT`, `super+shift`, `MOD`, `$mod`.
 /// `MOD`/`$mod`/`mainmod` expand to `primary`.
@@ -33,7 +28,14 @@ pub(crate) fn parse_mods(spec: &str, primary: u32) -> Option<u32> {
 /// Resolve a key name to a keysym, or None if xkb doesn't know it.
 pub(crate) fn keysym_from_name(name: &str) -> Option<u32> {
     let c = CString::new(name).ok()?;
-    let sym = unsafe { oxide_keysym_from_name(c.as_ptr()) };
+    // Case-insensitive: bindings match level-0 keysyms, so "Q" gives the
+    // unshifted q that key handling reports.
+    let sym = unsafe {
+        crate::wlr::xkb_keysym_from_name(
+            c.as_ptr(),
+            crate::wlr::xkb_keysym_flags_XKB_KEYSYM_CASE_INSENSITIVE,
+        )
+    };
     (sym != 0).then_some(sym)
 }
 

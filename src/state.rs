@@ -110,7 +110,7 @@ pub(crate) struct Server {
     /// The backend, for `0xinctl headless-output` (adding and removing
     /// outputs on the headless backend, to test monitor hotplug).
     pub(crate) backend: *mut wlr::wlr_backend,
-    pub(crate) hold_source: *mut c_void,
+    pub(crate) hold_source: *mut crate::wl::Source,
     pub(crate) held_keysym: u32,
     pub(crate) held_modifiers: u32,
     pub(crate) held_action: Option<Action>,
@@ -127,7 +127,7 @@ pub(crate) struct Server {
     /// 31); `None` if the watcher could not be set up.
     pub(crate) watch_fd: Option<OwnedFd>,
     /// Pending debounce timer for a reload the watcher saw coming, or null.
-    pub(crate) watch_timer: *mut c_void,
+    pub(crate) watch_timer: *mut crate::wl::Source,
     pub(crate) keyboard_visible: bool,
     /// Active pointer grab (Mod+drag on a floating window): what it does,
     /// which window, and the cursor position + window rect when it started —

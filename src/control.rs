@@ -1,8 +1,6 @@
 //! Tiny line-based local control socket used by the bundled `0xinctl`.
 
-use crate::ffi::{
-    oxide_event_loop_add_readable, oxide_headless_add_output, oxide_headless_remove_output,
-};
+use crate::ffi::{oxide_headless_add_output, oxide_headless_remove_output};
 use crate::state::Server;
 use crate::wallpaper;
 use crate::wlr;
@@ -40,7 +38,7 @@ pub(crate) unsafe fn setup(
     let fd = listener.as_raw_fd();
     server.control_listener = Some(listener);
     server.control_path = Some(path.clone());
-    if oxide_event_loop_add_readable(event_loop, fd, handle_readable, userdata).is_null() {
+    if crate::wl::add_readable(event_loop, fd, handle_readable, userdata).is_null() {
         server.control_listener = None;
         server.control_path = None;
         fs::remove_file(&path).ok();

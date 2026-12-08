@@ -194,7 +194,7 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
 /// the scene paints everything, not just damaged regions).
 pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _data: *mut c_void) {
     let server = &mut *(userdata as *mut Server);
-    if !oxide_session_is_active(server.session) {
+    if server.session.is_null() || !(*server.session).active {
         eprintln!("0xin: session inactive (VT switched away)");
         return;
     }

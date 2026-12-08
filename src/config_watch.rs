@@ -6,10 +6,7 @@
 //! backup on the way — so events only arm a short timer, and the reload runs
 //! once things have been quiet for `DEBOUNCE_MS`.
 
-use crate::ffi::{
-    oxide_event_loop_add_readable, oxide_event_loop_add_timer, oxide_event_source_remove,
-    oxide_inotify_drain, oxide_inotify_open, oxide_inotify_watch_dir,
-};
+use crate::ffi::{oxide_inotify_drain, oxide_inotify_open, oxide_inotify_watch_dir};
 use crate::lua::{plugins, session};
 use crate::state::Server;
 use crate::wlr;
@@ -33,9 +30,7 @@ pub(crate) unsafe fn setup(
     }
     // SAFETY: a fresh fd from inotify_init1, owned by nothing else.
     let fd = OwnedFd::from_raw_fd(fd);
-    if oxide_event_loop_add_readable(event_loop, fd.as_raw_fd(), handle_readable, userdata)
-        .is_null()
-    {
+    if crate::wl::add_readable(event_loop, fd.as_raw_fd(), handle_readable, userdata).is_null() {
         return Err("cannot register inotify with the Wayland event loop".into());
     }
     server.watch_fd = Some(fd);
@@ -76,19 +71,20 @@ unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) 
     }
     // Restart the quiet period: only the last event of a burst reloads.
     if !server.watch_timer.is_null() {
-        oxide_event_source_remove(server.watch_timer);
+        crate::wl::remove_source(server.watch_timer);
     }
     server.watch_timer =
-        oxide_event_loop_add_timer(server.event_loop, DEBOUNCE_MS, handle_timer, userdata);
+        crate::wl::add_timer(server.event_loop, DEBOUNCE_MS, handle_timer, userdata);
 }
 
 unsafe extern "C" fn handle_timer(userdata: *mut c_void, source: *mut c_void) {
     let server = &mut *(userdata as *mut Server);
+    let source = source as *mut crate::wl::Source;
     if server.watch_timer != source {
         return;
     }
     server.watch_timer = std::ptr::null_mut();
-    oxide_event_source_remove(source);
+    crate::wl::remove_source(source);
 
     if server.locked {
         eprintln!(

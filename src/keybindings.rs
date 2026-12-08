@@ -134,9 +134,28 @@ pub(crate) fn reset_signals(command: &mut Command) {
     command.env_remove("LD_LIBRARY_PATH");
     unsafe {
         command.pre_exec(|| {
-            oxide_reset_child_signals();
+            reset_child_signals();
             Ok(())
         });
+    }
+}
+
+/// In a freshly forked child, before exec: undo the compositor's signal
+/// state, which survives exec. Our ignored SIGCHLD would make the kernel
+/// reap the client's own children, so anything reading their exit codes
+/// (shells, Qt's QProcess) breaks; and libwayland's signalfd leaves SIGINT
+/// and SIGTERM blocked, so a plain `kill -TERM` of a client would never
+/// arrive. Only async-signal-safe calls here.
+fn reset_child_signals() {
+    unsafe {
+        wlr::signal(wlr::SIGCHLD as i32, None); // SIG_DFL
+        let mut empty = std::mem::MaybeUninit::<wlr::sigset_t>::zeroed();
+        wlr::sigemptyset(empty.as_mut_ptr());
+        wlr::sigprocmask(
+            wlr::SIG_SETMASK as i32,
+            empty.as_ptr(),
+            std::ptr::null_mut(),
+        );
     }
 }
 
@@ -200,7 +219,7 @@ pub(crate) unsafe extern "C" fn handle_keybinding(
             server.held_keysym = keysym;
             server.held_modifiers = mods;
             server.held_action = Some(binding.action);
-            server.hold_source = oxide_event_loop_add_timer(
+            server.hold_source = crate::wl::add_timer(
                 server.event_loop,
                 binding.duration_ms,
                 handle_hold_timer,
@@ -225,10 +244,11 @@ pub(crate) unsafe extern "C" fn handle_keybinding(
 
     // VT switching (Ctrl+Alt+F1..F12). Handled before config binds and always
     // consumed — even while keys pass through, as the way out of last resort
-    // — but only from real hardware. The shim no-ops it when there's no
-    // session (nested).
+    // — but only from real hardware. A no-op without a session (nested).
     if !is_virtual && mods == MOD_CTRL | MOD_ALT && (KEY_F1..=KEY_F12).contains(&keysym) {
-        oxide_session_change_vt(server.session, keysym - KEY_F1 + 1);
+        if !server.session.is_null() {
+            wlr::wlr_session_change_vt(server.session, keysym - KEY_F1 + 1);
+        }
         return true;
     }
 
@@ -303,11 +323,12 @@ pub(crate) unsafe extern "C" fn handle_shortcuts_inhibit_changed(
 
 unsafe extern "C" fn handle_hold_timer(userdata: *mut c_void, source: *mut c_void) {
     let server = &mut *(userdata as *mut Server);
+    let source = source as *mut crate::wl::Source;
     if server.hold_source != source {
         return;
     }
     server.hold_source = std::ptr::null_mut();
-    oxide_event_source_remove(source);
+    crate::wl::remove_source(source);
     if let Some(action) = server.held_action.take() {
         dispatch_action(server, action);
     }
@@ -315,7 +336,7 @@ unsafe extern "C" fn handle_hold_timer(userdata: *mut c_void, source: *mut c_voi
 
 pub(crate) unsafe fn cancel_hold(server: &mut Server) {
     if !server.hold_source.is_null() {
-        oxide_event_source_remove(server.hold_source);
+        crate::wl::remove_source(server.hold_source);
         server.hold_source = std::ptr::null_mut();
     }
     server.held_keysym = 0;
