@@ -23,9 +23,9 @@ mod border;
 mod config;
 mod config_watch;
 mod control;
+mod cursor;
 mod decoration;
 mod events;
-mod ffi;
 mod input;
 mod keybindings;
 mod layer_shell;
@@ -47,17 +47,14 @@ mod tile_drag;
 mod tile_resize;
 mod tiling;
 mod toplevel;
+mod touch;
+mod touchpad;
 mod wallpaper;
 mod wl;
 mod workspaces;
 mod xdg_shell;
 
-use ffi::*;
-use input::{
-    handle_click_focus, handle_double_tap, handle_gesture, handle_grab_button, handle_grab_motion,
-    handle_new_input,
-};
-use keybindings::handle_keybinding;
+use input::handle_new_input;
 use layer_shell::handle_new_layer_surface;
 use lua::link::LuaLink;
 use output::{handle_new_output, handle_session_active};
@@ -156,7 +153,7 @@ fn main() {
         wlr::wlr_subcompositor_create(display);
         wlr::wlr_data_device_manager_create(display);
         // Middle-click paste. The seat already confirms a client's request
-        // to own the primary selection (shim/keyboard_seat.c); without this
+        // to own the primary selection (src/seat.rs); without this
         // global no client could make one.
         wlr::wlr_primary_selection_v1_device_manager_create(display);
         // Fractional-scale clients use a viewport to submit integer-sized
@@ -166,12 +163,12 @@ fn main() {
         wlr::wlr_viewporter_create(display);
         wlr::wlr_fractional_scale_manager_v1_create(display, 1);
         // Touchpad swipe/pinch/hold for clients (a browser's pinch-to-zoom).
-        // wlroots forwards nothing on its own: the shim sends through this
-        // global for any gesture the config doesn't claim.
+        // wlroots forwards nothing on its own: src/touchpad.rs sends through
+        // this global any gesture the config doesn't claim.
         let pointer_gestures = wlr::wlr_pointer_gestures_v1_create(display);
 
         // Create the seat (wl_seat global). We wire input devices into it below.
-        let seat = oxide_seat_create(display, c"seat0".as_ptr());
+        let seat = seat::create(display);
 
         // The scene graph holds everything that gets drawn; the output layout
         // arranges outputs in space. Attaching them lets the scene keep each
@@ -197,9 +194,10 @@ fn main() {
         // cover applications and every shell layer while the session is locked.
         let tree_session_lock = wlr::wlr_scene_tree_create(&mut (*scene).tree);
 
-        // Cursor over the layout; the shim routes its events through scene
-        // hit-testing to the seat. Pointer devices get attached in new_input.
-        let cursor = oxide_cursor_setup(output_layout, scene, seat);
+        // Cursor over the layout; its events are routed through scene
+        // hit-testing to the seat (src/cursor.rs). Pointer devices get
+        // attached in new_input.
+        let cursor = cursor::setup(output_layout, scene, seat, event_loop);
 
         // Load user config (modifier, gap, background, keybindings). Falls back
         // to built-in defaults; `OXIN_MOD=alt` overrides the modifier for
@@ -213,7 +211,7 @@ fn main() {
         let (mut lua_vm, mut lua_registry) = (lua_session.vm, lua_session.registry);
 
         // `server` lives for the whole of main(), which blocks in wl_display_run
-        // below, so the pointer we hand the shim stays valid for the run.
+        // below, so the pointer listeners get as userdata stays valid.
         let mut server = Server {
             display,
             session,
@@ -279,7 +277,7 @@ fn main() {
             drag_preview: std::ptr::null_mut(),
         };
         // The VM and its registry are `main` locals, not `Server` fields:
-        // `Server`'s address is handed to the C shim and every callback
+        // `Server`'s address is every listener's userdata, and every handler
         // rebuilds `&mut Server` from it, so a `lua.enter(...)` borrow through
         // a field would invalidate that pointer's provenance. Three disjoint
         // allocations, and `Server` holds only raw pointers to two of them.
@@ -294,7 +292,7 @@ fn main() {
         // On-screen keyboards (e.g. wvkbd) and remote-desktop servers create
         // virtual keyboards for this seat. Their keys go to seat focus, and
         // trigger bindings only with `oxin.virtual_keyboard_binds`.
-        oxide_virtual_keyboard_setup(display, seat, handle_keybinding, server_ptr);
+        seat::setup_virtual_keyboards(display, server_ptr as *mut Server);
         // keyboard-shortcuts-inhibit-v1: a remote-desktop viewer or VM window
         // asks for every key while focused (`oxin.action.pass_keys` is the
         // way back out).
@@ -304,12 +302,16 @@ fn main() {
             handle_new_output,
             server_ptr,
         );
-        oxide_backend_add_new_input(backend, handle_new_input, server_ptr);
-        // Keep Rust's focused-window bookkeeping in sync with focus the
-        // pointer moves: clicks, taps, and (oxin.focus_follows_mouse) the
-        // window the pointer enters all go through this one callback.
-        oxide_cursor_set_focus_callback(cursor, handle_click_focus, server_ptr);
-        oxide_cursor_set_focus_follows_mouse(cursor, server.config.focus_follows_mouse);
+        wl::listen(
+            &mut (*backend).events.new_input,
+            handle_new_input,
+            server_ptr,
+        );
+        // From here clicks, taps and hovers move the policy's focus too, and
+        // pointer grabs and gestures run (input::click_focus, grab_button,
+        // gesture, double_tap).
+        cursor::connect(cursor, server_ptr as *mut Server);
+        cursor::set_focus_follows_mouse(cursor, server.config.focus_follows_mouse);
         // Border colors follow keyboard focus, whichever way it moves. Never
         // removed: the seat lives as long as the process (wl_display_destroy
         // is skipped at exit, see the end of main).
@@ -318,21 +320,13 @@ fn main() {
             handle_keyboard_focus_change,
             server_ptr,
         );
-        // Touch double-tap on a window: solo it (or whatever `double-tap =`
-        // is configured to) — see src/input.rs::handle_double_tap.
-        oxide_cursor_set_double_tap_callback(cursor, handle_double_tap, server_ptr);
-        // Mod+drag move/resize of floating windows (pointer grabs).
-        oxide_cursor_set_grab_callbacks(cursor, handle_grab_button, handle_grab_motion, server_ptr);
-        oxide_cursor_set_gestures(
+        cursor::set_gestures(
             cursor,
-            output_layout,
             server.config.gesture_mask(),
             server.config.virtual_keyboard_height,
-            event_loop,
-            handle_gesture,
-            server_ptr,
         );
-        oxide_cursor_set_pointer_gestures(cursor, pointer_gestures);
+        // Touchpad gestures no binding claims go to the focused client.
+        touchpad::set_global(cursor, pointer_gestures);
         // Repaint outputs when we regain the VT (no-op when nested / no session).
         if !session.is_null() {
             wl::listen(

@@ -1,8 +1,7 @@
 //! Input device hotplug, pointer-driven focus policy, and pointer grabs.
 
 use crate::config::{Action, GestureTrigger, MOD_MASK};
-use crate::ffi::oxide_handle_new_input;
-use crate::keybindings::{dispatch_action, handle_keybinding};
+use crate::keybindings::dispatch_action;
 use crate::state::{GrabMode, Server};
 use crate::toplevel::{clamp_floating, set_solo, toplevel_from_surface};
 use crate::wlr;
@@ -16,13 +15,10 @@ const BTN_RIGHT: u32 = 0x111;
 /// Smallest size a resize drag can shrink a floating window to.
 const MIN_FLOAT_SIZE: i32 = 50;
 
-/// Turn the recognizer's device-level trigger into the same configured Action
-/// keyboard chords use. `GestureTrigger::DoubleTap` is deliberately absent
-/// from the table below — this callback's `(userdata, trigger: u32)` shape
-/// has no room for the tapped surface, so double-tap fires through the
-/// separate `handle_double_tap` callback instead.
-pub(crate) unsafe extern "C" fn handle_gesture(userdata: *mut c_void, raw_trigger: u32) {
-    let server = &mut *(userdata as *mut Server);
+/// A recognized gesture (`touch`, `touchpad`), by trigger number: run the
+/// Action bound to it, as for a key chord. The double tap isn't here: it
+/// comes with the tapped window, through `double_tap`.
+pub(crate) unsafe fn gesture(server: &mut Server, raw_trigger: u32) {
     if server.locked {
         return;
     }
@@ -69,34 +65,39 @@ pub(crate) unsafe extern "C" fn handle_gesture(userdata: *mut c_void, raw_trigge
     dispatch_action(server, action);
 }
 
-/// Called by the shim when an input device (keyboard, pointer, …) appears.
+/// An input device appeared (or came back after a VT switch).
 pub(crate) unsafe extern "C" fn handle_new_input(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let server = userdata as *mut Server;
     let device = data as *mut wlr::wlr_input_device;
-    oxide_handle_new_input(
-        server.seat,
-        server.cursor,
-        device,
-        handle_keybinding,
-        userdata,
-    );
+    let cursor = (*server).cursor;
+    match (*device).type_ {
+        wlr::wlr_input_device_type_WLR_INPUT_DEVICE_KEYBOARD => {
+            crate::seat::add_keyboard(server, device, false)
+        }
+        wlr::wlr_input_device_type_WLR_INPUT_DEVICE_POINTER => {
+            crate::cursor::add_pointer(cursor, device)
+        }
+        wlr::wlr_input_device_type_WLR_INPUT_DEVICE_TOUCH => {
+            crate::touch::add_device(cursor, device)
+        }
+        _ => {}
+    }
 }
 
-/// Called by the shim whenever the pointer moves keyboard focus — a click or a
-/// tap, and with `focus_follows_mouse` the pointer entering a window — with
-/// that root wlr_surface. The shim already moved seat keyboard focus; this
-/// keeps `Workspace.focused` in step so close/movefocus/movewindow act on
-/// that window, not the last keyboard-focused one. A non-toplevel surface
-/// (bar, wallpaper) matches nothing and changes nothing.
-pub(crate) unsafe extern "C" fn handle_click_focus(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+/// The pointer moved keyboard focus (a click, a tap, or with
+/// `focus_follows_mouse` the pointer entering a window) to the window with
+/// root surface `root`. The seat already has it; this keeps
+/// `Workspace.focused` in step, so close/movefocus/movewindow act on that
+/// window. Anything else (a bar, the wallpaper) matches nothing.
+pub(crate) unsafe fn click_focus(server: &mut Server, root: *mut wlr::wlr_surface) {
     if server.locked {
         return;
     }
     for ws in server.workspaces.values_mut() {
-        let hit = ws.windows.iter().position(|&tl| {
-            crate::xdg_shell::surface((*tl).xdg_toplevel) == data as *mut wlr::wlr_surface
-        });
+        let hit = ws
+            .windows
+            .iter()
+            .position(|&tl| crate::xdg_shell::surface((*tl).xdg_toplevel) == root);
         if let Some(idx) = hit {
             ws.focused = idx;
             return;
@@ -104,20 +105,19 @@ pub(crate) unsafe extern "C" fn handle_click_focus(userdata: *mut c_void, data: 
     }
 }
 
-/// Called by the shim when a completed touch double-tap is recognized on a
-/// window's root surface. Focuses the tapped window, then applies whatever
+/// A two-finger double tap on the window with root surface `root` (`touch`).
+/// Focuses the tapped window, then applies whatever
 /// action is configured for `double-tap`. `Action::ToggleSolo` is resolved
 /// directly against the tapped window rather than through `dispatch_action`'s
 /// usual active-workspace lookup: that lookup depends on the pointer
 /// cursor's last position, which touch never updates, so on a multi-monitor
 /// setup it could target the wrong output's focused window — we already
 /// have the exact tapped window in hand from the hit test above.
-pub(crate) unsafe extern "C" fn handle_double_tap(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+pub(crate) unsafe fn double_tap(server: &mut Server, root: *mut wlr::wlr_surface) {
     if server.locked {
         return;
     }
-    let Some(tl) = toplevel_from_surface(server, data as *mut wlr::wlr_surface) else {
+    let Some(tl) = toplevel_from_surface(server, root) else {
         return;
     };
     let Some(wi) = crate::tiling::workspace_of(server, tl) else {
@@ -159,23 +159,22 @@ pub(crate) unsafe fn end_grab(server: &mut Server) {
     crate::tile_drag::drop_preview(server);
 }
 
-/// Called by the shim for every pointer button. Returning true consumes the
-/// event. A press with the primary modifier held starts a grab: on a floating
+/// Every pointer button, before the client (`cursor`); `root` is the window
+/// clicked (null on release). Returning true consumes the event. A press with the primary modifier held starts a grab: on a floating
 /// window the left button moves it and the right resizes it; on a tiled one
 /// the left button drags it to a new place (`crate::tile_drag`) and the right
 /// moves its edges (`crate::tile_resize`). Any release
 /// ends an active grab — and is swallowed with it, since the client never
 /// saw the press.
-pub(crate) unsafe extern "C" fn handle_grab_button(
-    userdata: *mut c_void,
-    root_surface: *mut c_void,
+pub(crate) unsafe fn grab_button(
+    server: &mut Server,
+    root_surface: *mut wlr::wlr_surface,
     button: u32,
     modifiers: u32,
     pressed: bool,
     cx: f64,
     cy: f64,
 ) -> bool {
-    let server = &mut *(userdata as *mut Server);
     if server.locked {
         return false;
     }
@@ -197,7 +196,7 @@ pub(crate) unsafe extern "C" fn handle_grab_button(
         BTN_RIGHT => GrabMode::Resize,
         _ => return false,
     };
-    let Some(tl) = toplevel_from_surface(server, root_surface as *mut wlr::wlr_surface) else {
+    let Some(tl) = toplevel_from_surface(server, root_surface) else {
         return false;
     };
     if (*tl).fullscreen {
@@ -218,15 +217,10 @@ pub(crate) unsafe extern "C" fn handle_grab_button(
     true
 }
 
-/// Called by the shim for every cursor motion, before any client processing.
-/// Returning true means a grab is active: the grabbed window followed the
-/// cursor and no client should see enter/motion.
-pub(crate) unsafe extern "C" fn handle_grab_motion(
-    userdata: *mut c_void,
-    cx: f64,
-    cy: f64,
-) -> bool {
-    let server = &mut *(userdata as *mut Server);
+/// Every cursor motion, before any client sees it (`cursor`). Returning true
+/// means a grab is active: the grabbed window followed the cursor and no
+/// client should see enter or motion.
+pub(crate) unsafe fn grab_motion(server: &mut Server, cx: f64, cy: f64) -> bool {
     if server.locked {
         return false;
     }

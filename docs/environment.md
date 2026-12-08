@@ -116,7 +116,7 @@ compile depends on how the `.pc` chain gets resolved. On Arch they arrive for fr
 wlroots' own `#include <pixman.h>` just works; in a Nix build sandbox it does not, and
 the compile fails on a missing header. Naming it in `build.rs` costs nothing and makes
 the build independent of that difference — which is why the fix lives in `build.rs`
-rather than in `flake.nix`. (`libdrm` was probed the same way while the C shim drew
+rather than in `flake.nix`. (`libdrm` was probed the same way while a C shim drew
 pixel buffers with `<drm_fourcc.h>`'s format macros; that code is Rust now.)
 
 ### Running the Nix build on a non-NixOS host
@@ -197,17 +197,17 @@ arguments prints its usage and exits 2.
 
 ## The FFI pipeline
 
-`build.rs` does four things, in order, every build:
+`build.rs` does three things, in order, every build:
 
 1. Resolves wlroots/wayland/etc. include and link flags via `pkg-config`.
-2. Generates the `xdg-shell` protocol header with `wayland-scanner` into
-   `OUT_DIR` (wlroots' own xdg-shell header `#include`s this, and it isn't a
-   system header — it has to be generated from the protocol XML on every
-   machine that builds 0xin).
-3. Compiles the C shim (`shim/*.c`) via the `cc` crate.
-4. Runs `bindgen` over `wrapper.h`, allowlisting only the functions/types
-   0xin actually calls (see [Architecture](architecture.md) for why the
-   allowlist exists and what it means for opaque struct types).
+2. Generates the protocol headers wlroots' own headers `#include` (xdg-shell
+   and a few others) with `wayland-scanner` into `OUT_DIR`. They aren't
+   system headers: they have to be generated from the protocol XML on every
+   machine that builds 0xin.
+3. Runs `bindgen` over `wrapper.h`: all of wlroots, libwayland and
+   xkbcommon that it includes, with real struct layouts, plus the few libc
+   pieces 0xin needs (see [Architecture](architecture.md)). There is no C of
+   0xin's own to compile.
 
 See [`build.rs`](https://github.com/onix-os/oxin/blob/main/build.rs) for the
 exact allowlist and flag wiring.

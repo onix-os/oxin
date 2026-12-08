@@ -1,8 +1,8 @@
 //! The handle the compositor holds on the Lua layer.
 //!
 //! `Lua` deliberately does *not* live inside `Server`. `Server` is a `main`
-//! local whose address is handed to the C shim, and every shim callback
-//! reconstructs `&mut Server` from that pointer. If the VM were a field, then
+//! local whose address is every wlroots listener's userdata, and every
+//! handler reconstructs `&mut Server` from that pointer. If the VM were a field, then
 //! `lua.enter(...)` would hold a `&mut server.lua` — a reborrow covering the
 //! whole `Server` — and those callbacks would be reading through a pointer
 //! whose provenance had been invalidated.

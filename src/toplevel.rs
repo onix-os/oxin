@@ -1,7 +1,6 @@
 //! xdg-shell application windows: creation, map/unmap/destroy, removal.
 
 use crate::config::ScratchpadPosition;
-use crate::ffi::*;
 use crate::keybindings::focus_index;
 use crate::state::*;
 use crate::tiling::{
@@ -13,7 +12,7 @@ use std::ffi::CStr;
 use std::os::raw::c_void;
 use std::ptr;
 
-/// Called by the shim when a client creates an application window (toplevel).
+/// A client created an application window (toplevel).
 pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data: *mut c_void) {
     let server = userdata as *mut Server;
     let toplevel = data as *mut wlr::wlr_xdg_toplevel;
@@ -494,7 +493,7 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     if let Some(size) = size.filter(|&size| size != (*tl).committed_size) {
         (*tl).committed_size = size;
         if server.grab == GrabMode::None {
-            oxide_cursor_rebase(server.cursor);
+            crate::cursor::rebase(server.cursor);
         }
     }
 

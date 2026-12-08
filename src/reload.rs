@@ -10,8 +10,6 @@
 use std::mem;
 
 use crate::config::Config;
-use crate::ffi::{oxide_cursor_set_focus_follows_mouse, oxide_cursor_set_gestures};
-use crate::input::handle_gesture;
 use crate::keybindings::cancel_hold;
 use crate::lua;
 use crate::state::Server;
@@ -113,18 +111,14 @@ unsafe fn apply(server: &mut Server, old: &Config) {
 
     output::apply_config(server);
 
-    oxide_cursor_set_focus_follows_mouse(server.cursor, server.config.focus_follows_mouse);
+    crate::cursor::set_focus_follows_mouse(server.cursor, server.config.focus_follows_mouse);
 
-    // Only field writes in the shim. Never reached while locked (refused
-    // above), so this cannot re-enable gestures under a lock screen.
-    oxide_cursor_set_gestures(
+    // Never reached while locked (refused above), so this cannot re-enable
+    // gestures under a lock screen.
+    crate::cursor::set_gestures(
         server.cursor,
-        server.output_layout,
         server.config.gesture_mask(),
         server.config.virtual_keyboard_height,
-        server.event_loop,
-        handle_gesture,
-        server as *mut Server as *mut _,
     );
 
     if server.config.monitors != old.monitors {

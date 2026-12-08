@@ -1,0 +1,461 @@
+//! The cursor: pointer motion, buttons and scrolling, hit-tested through the
+//! scene to the seat; click and hover focus; the implicit grab a held button
+//! makes; the cursor image. Touchpad gestures are `touchpad`'s, touchscreen
+//! input `touch`'s; both share this state.
+//!
+//! The state hangs off `wlr_cursor.data` (`pointer`), made with the cursor,
+//! before the `Server` exists; `connect` hands it the Server afterwards.
+
+use crate::state::Server;
+use crate::{touch, touchpad, wl, wlr};
+use std::os::raw::c_void;
+use std::ptr;
+
+pub(crate) struct Pointer {
+    /// Null until `connect`: no focus or grab hooks run before then.
+    pub(crate) server: *mut Server,
+    pub(crate) cursor: *mut wlr::wlr_cursor,
+    cursor_mgr: *mut wlr::wlr_xcursor_manager,
+    scene: *mut wlr::wlr_scene,
+    pub(crate) seat: *mut wlr::wlr_seat,
+    pub(crate) output_layout: *mut wlr::wlr_output_layout,
+    pub(crate) event_loop: *mut wlr::wl_event_loop,
+    /// `oxin.focus_follows_mouse`: entering a window focuses it, as a click
+    /// would (see `maybe_hover_focus`).
+    focus_follows_mouse: bool,
+    /// The implicit grab: from a button press on a surface until the last
+    /// button is released, motion goes to that surface, even outside it (a
+    /// text selection, a scrollbar drag). The surface's layout origin is kept
+    /// from the press, as touch points keep theirs from touch-down.
+    press_held: bool,
+    press_origin: (f64, f64),
+    /// The scene buffer drawing that surface, re-read on every motion so a
+    /// window that moves mid-drag is followed; null once destroyed.
+    press_buffer: *mut wlr::wlr_scene_buffer,
+    press_buffer_destroy: *mut wl::Listener,
+    /// The configured gesture triggers (bit n = trigger n, see
+    /// `config::GestureTrigger`), and what applies now: none while locked.
+    pub(crate) gesture_mask: u32,
+    configured_gesture_mask: u32,
+    pub(crate) keyboard_visible: bool,
+    pub(crate) keyboard_height: i32,
+    pub(crate) touch: touch::Touch,
+    pub(crate) touchpad: touchpad::Touchpad,
+}
+
+/// The pointer state of `cursor`. Used through the raw pointer, never a
+/// `&mut` held across a call out: a grab or a gesture runs policy code that
+/// may come straight back here (a re-tile rebases the cursor).
+pub(crate) unsafe fn pointer(cursor: *mut wlr::wlr_cursor) -> *mut Pointer {
+    (*cursor).data as *mut Pointer
+}
+
+/// Make the cursor over `layout`, its events routed through scene
+/// hit-testing to `seat`.
+pub(crate) unsafe fn setup(
+    layout: *mut wlr::wlr_output_layout,
+    scene: *mut wlr::wlr_scene,
+    seat: *mut wlr::wlr_seat,
+    event_loop: *mut wlr::wl_event_loop,
+) -> *mut wlr::wlr_cursor {
+    let cursor = wlr::wlr_cursor_create();
+    wlr::wlr_cursor_attach_output_layout(cursor, layout);
+    let cursor_mgr = wlr::wlr_xcursor_manager_create(ptr::null(), 24);
+    wlr::wlr_xcursor_manager_load(cursor_mgr, 1.0);
+    let p = Box::into_raw(Box::new(Pointer {
+        server: ptr::null_mut(),
+        cursor,
+        cursor_mgr,
+        scene,
+        seat,
+        output_layout: layout,
+        event_loop,
+        focus_follows_mouse: false,
+        press_held: false,
+        press_origin: (0.0, 0.0),
+        press_buffer: ptr::null_mut(),
+        press_buffer_destroy: ptr::null_mut(),
+        gesture_mask: 0,
+        configured_gesture_mask: 0,
+        keyboard_visible: false,
+        keyboard_height: 0,
+        touch: touch::Touch::default(),
+        touchpad: touchpad::Touchpad::default(),
+    }));
+    (*cursor).data = p as *mut c_void;
+    let ud = p as *mut c_void;
+    let events = &mut (*cursor).events;
+    wl::listen(&mut events.motion, handle_motion, ud);
+    wl::listen(&mut events.motion_absolute, handle_motion_absolute, ud);
+    wl::listen(&mut events.button, handle_button, ud);
+    wl::listen(&mut events.axis, handle_axis, ud);
+    wl::listen(&mut events.frame, handle_frame, ud);
+    wl::listen(
+        &mut (*seat).events.request_set_cursor,
+        handle_request_set_cursor,
+        ud,
+    );
+    touch::listen(cursor, ud);
+    touchpad::listen(cursor, ud);
+    cursor
+}
+
+/// Hand the pointer the Server, once it exists: from now on clicks, hovers,
+/// grabs and gestures reach the policy code.
+pub(crate) unsafe fn connect(cursor: *mut wlr::wlr_cursor, server: *mut Server) {
+    (*pointer(cursor)).server = server;
+}
+
+/// Which gesture triggers are bound (`Config::gesture_mask`), and the
+/// on-screen keyboard's height before its surface has mapped.
+pub(crate) unsafe fn set_gestures(cursor: *mut wlr::wlr_cursor, mask: u32, keyboard_height: i32) {
+    let p = pointer(cursor);
+    (*p).gesture_mask = mask;
+    (*p).configured_gesture_mask = mask;
+    (*p).keyboard_height = keyboard_height;
+}
+
+/// While locked no compositor gesture runs, and touch sequences in progress
+/// are cancelled; unlocked, the configured gestures come back.
+pub(crate) unsafe fn set_locked(cursor: *mut wlr::wlr_cursor, locked: bool) {
+    let p = pointer(cursor);
+    (*p).gesture_mask = if locked {
+        0
+    } else {
+        (*p).configured_gesture_mask
+    };
+    if locked {
+        touch::cancel_all(p);
+    }
+}
+
+pub(crate) unsafe fn set_keyboard_visible(cursor: *mut wlr::wlr_cursor, visible: bool) {
+    (*pointer(cursor)).keyboard_visible = visible;
+}
+
+/// The on-screen keyboard's real height, once its exclusive zone is known.
+pub(crate) unsafe fn set_keyboard_height(cursor: *mut wlr::wlr_cursor, height: i32) {
+    if height > 0 {
+        (*pointer(cursor)).keyboard_height = height;
+    }
+}
+
+pub(crate) unsafe fn set_focus_follows_mouse(cursor: *mut wlr::wlr_cursor, on: bool) {
+    (*pointer(cursor)).focus_follows_mouse = on;
+}
+
+/// Move the cursor to layout (x, y), and update pointer focus as a motion
+/// would. Not a hand movement, so it never moves keyboard focus.
+pub(crate) unsafe fn warp(cursor: *mut wlr::wlr_cursor, x: f64, y: f64) {
+    wlr::wlr_cursor_warp(cursor, ptr::null_mut(), x, y);
+    process_motion(pointer(cursor), now_msec(), false);
+}
+
+/// Look again at what is under a resting cursor after the layout changed
+/// (windows opened, closed or moved; a workspace switched): pointer focus
+/// and the cursor image follow, keyboard focus stays. Not while a button is
+/// held: that stays with the window it was pressed in.
+pub(crate) unsafe fn rebase(cursor: *mut wlr::wlr_cursor) {
+    let p = pointer(cursor);
+    if (*(*p).seat).pointer_state.button_count > 0 {
+        return;
+    }
+    pointer_update(p, now_msec(), false);
+}
+
+/// Milliseconds on the monotonic clock, as input events are stamped.
+pub(crate) fn now_msec() -> u32 {
+    let mut now = std::mem::MaybeUninit::<wlr::timespec>::zeroed();
+    // SAFETY: clock_gettime writes the timespec; MONOTONIC always exists.
+    let now = unsafe {
+        wlr::clock_gettime(wlr::CLOCK_MONOTONIC as _, now.as_mut_ptr());
+        now.assume_init()
+    };
+    (now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1_000_000) as u32
+}
+
+/// The surface at layout (lx, ly), its surface-local position, and the scene
+/// buffer drawing it (whose position is the surface's origin). None over the
+/// bare background.
+unsafe fn scene_surface_at(
+    p: *mut Pointer,
+    lx: f64,
+    ly: f64,
+) -> Option<(*mut wlr::wlr_surface, f64, f64, *mut wlr::wlr_scene_buffer)> {
+    let (mut sx, mut sy) = (0.0, 0.0);
+    let node = wlr::wlr_scene_node_at(&mut (*(*p).scene).tree.node, lx, ly, &mut sx, &mut sy);
+    if node.is_null() || (*node).type_ != wlr::wlr_scene_node_type_WLR_SCENE_NODE_BUFFER {
+        return None;
+    }
+    let buffer = wlr::wlr_scene_buffer_from_node(node);
+    let scene_surface = wlr::wlr_scene_surface_try_from_buffer(buffer);
+    if scene_surface.is_null() {
+        return None;
+    }
+    Some(((*scene_surface).surface, sx, sy, buffer))
+}
+
+/// The surface at layout (lx, ly) and its surface-local position; None over
+/// the bare background.
+pub(crate) unsafe fn surface_at(
+    p: *mut Pointer,
+    lx: f64,
+    ly: f64,
+) -> Option<(*mut wlr::wlr_surface, f64, f64)> {
+    scene_surface_at(p, lx, ly).map(|(surface, sx, sy, _)| (surface, sx, sy))
+}
+
+/// Give keyboard focus to what a click, tap or hover landed on, and keep
+/// the policy's own focus record in step. Only what can take the keyboard
+/// does: windows, a lock screen, a layer surface that asks for keys. An
+/// ordinary layer surface (an on-screen keyboard) must not take focus from
+/// the app it types into.
+pub(crate) unsafe fn focus_surface(p: *mut Pointer, surface: *mut wlr::wlr_surface) {
+    if surface.is_null() {
+        return;
+    }
+    let root = wlr::wlr_surface_get_root_surface(surface);
+    let layer = wlr::wlr_layer_surface_v1_try_from_wlr_surface(root);
+    let focusable = !wlr::wlr_xdg_toplevel_try_from_wlr_surface(root).is_null()
+        || !wlr::wlr_session_lock_surface_v1_try_from_wlr_surface(root).is_null()
+        || (!layer.is_null()
+            && (*layer).current.keyboard_interactive
+                != wlr::zwlr_layer_surface_v1_keyboard_interactivity_ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    if !focusable {
+        return;
+    }
+    crate::seat::keyboard_enter((*p).seat, root);
+    if !(*p).server.is_null() {
+        crate::input::click_focus(&mut *(*p).server, root);
+    }
+}
+
+/// Focus follows mouse: keyboard focus to the window the pointer has just
+/// entered. Only an *enter* counts (the hovered root differs from the one
+/// pointer focus was on; wlroots clears that when its surface goes), so
+/// moving inside a window or over a gap never undoes keyboard navigation.
+/// Only windows are focused this way, never bars, popups or an on-screen
+/// keyboard, and hover never takes focus from a lock or layer surface.
+unsafe fn maybe_hover_focus(
+    p: *mut Pointer,
+    prev: *mut wlr::wlr_surface,
+    surface: *mut wlr::wlr_surface,
+) {
+    // A held button is a text selection or a drag leaving its window: focus
+    // stays where the press was.
+    if !(*p).focus_follows_mouse || (*(*p).seat).pointer_state.button_count > 0 {
+        return;
+    }
+    let root = wlr::wlr_surface_get_root_surface(surface);
+    let prev_root = if prev.is_null() {
+        ptr::null_mut()
+    } else {
+        wlr::wlr_surface_get_root_surface(prev)
+    };
+    if root == prev_root || wlr::wlr_xdg_toplevel_try_from_wlr_surface(root).is_null() {
+        return;
+    }
+    let focused = (*(*p).seat).keyboard_state.focused_surface;
+    if !focused.is_null()
+        && wlr::wlr_xdg_toplevel_try_from_wlr_surface(wlr::wlr_surface_get_root_surface(focused))
+            .is_null()
+    {
+        return;
+    }
+    focus_surface(p, root);
+}
+
+/// Point the seat's pointer at whatever is under the cursor now.
+/// `may_focus` is false when the cursor didn't move by hand (a warp, or the
+/// layout changing under it): what is under it then wasn't entered, and
+/// mustn't take focus from the window the keyboard picked.
+unsafe fn pointer_update(p: *mut Pointer, time: u32, may_focus: bool) {
+    let (x, y) = ((*(*p).cursor).x, (*(*p).cursor).y);
+    match surface_at(p, x, y) {
+        None => {
+            // Over the background: our own cursor, nothing focused.
+            wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"default".as_ptr());
+            wlr::wlr_seat_pointer_clear_focus((*p).seat);
+        }
+        Some((surface, sx, sy)) => {
+            if may_focus {
+                maybe_hover_focus(p, (*(*p).seat).pointer_state.focused_surface, surface);
+            }
+            wlr::wlr_seat_pointer_notify_enter((*p).seat, surface, sx, sy);
+            wlr::wlr_seat_pointer_notify_motion((*p).seat, time, sx, sy);
+        }
+    }
+}
+
+unsafe fn process_motion(p: *mut Pointer, time: u32, may_focus: bool) {
+    let (x, y) = ((*(*p).cursor).x, (*(*p).cursor).y);
+    // An active grab owns the cursor: the grabbed window follows it and no
+    // client sees enter or motion until the grab ends.
+    if !(*p).server.is_null() && crate::input::grab_motion(&mut *(*p).server, x, y) {
+        wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"grabbing".as_ptr());
+        return;
+    }
+    // A held button keeps the pointer on the surface it was pressed on. Not
+    // when wlroots runs a grab of its own (drag-and-drop needs the enters to
+    // find its target), nor once that surface has gone.
+    let state = &(*(*p).seat).pointer_state;
+    if (*p).press_held && !state.focused_surface.is_null() && state.grab == state.default_grab {
+        // The window may have moved since the press (a neighbour closed, a
+        // dialog opened): follow where its surface is drawn now. A hidden
+        // one keeps the last origin it was seen at.
+        let (mut lx, mut ly) = (0, 0);
+        if !(*p).press_buffer.is_null()
+            && wlr::wlr_scene_node_coords(&mut (*(*p).press_buffer).node, &mut lx, &mut ly)
+        {
+            (*p).press_origin = (lx as f64, ly as f64);
+        }
+        wlr::wlr_seat_pointer_notify_motion(
+            (*p).seat,
+            time,
+            x - (*p).press_origin.0,
+            y - (*p).press_origin.1,
+        );
+        return;
+    }
+    pointer_update(p, time, may_focus);
+}
+
+/// The implicit grab's surface stops being drawn: keep its last origin.
+unsafe fn press_buffer_forget(p: *mut Pointer) {
+    wl::remove((*p).press_buffer_destroy);
+    (*p).press_buffer_destroy = ptr::null_mut();
+    (*p).press_buffer = ptr::null_mut();
+}
+
+unsafe extern "C" fn handle_press_buffer_destroy(userdata: *mut c_void, _data: *mut c_void) {
+    press_buffer_forget(userdata as *mut Pointer);
+}
+
+unsafe extern "C" fn handle_motion(userdata: *mut c_void, data: *mut c_void) {
+    let p = userdata as *mut Pointer;
+    let e = &*(data as *mut wlr::wlr_pointer_motion_event);
+    wlr::wlr_cursor_move((*p).cursor, &mut (*e.pointer).base, e.delta_x, e.delta_y);
+    process_motion(p, e.time_msec, true);
+}
+
+unsafe extern "C" fn handle_motion_absolute(userdata: *mut c_void, data: *mut c_void) {
+    let p = userdata as *mut Pointer;
+    let e = &*(data as *mut wlr::wlr_pointer_motion_absolute_event);
+    wlr::wlr_cursor_warp_absolute((*p).cursor, &mut (*e.pointer).base, e.x, e.y);
+    process_motion(p, e.time_msec, true);
+}
+
+unsafe extern "C" fn handle_button(userdata: *mut c_void, data: *mut c_void) {
+    let p = userdata as *mut Pointer;
+    let e = &*(data as *mut wlr::wlr_pointer_button_event);
+    let (x, y) = ((*(*p).cursor).x, (*(*p).cursor).y);
+    if e.state == wlr::wl_pointer_button_state_WL_POINTER_BUTTON_STATE_PRESSED {
+        // Click to focus: the window under the cursor gets the keyboard.
+        let hit = scene_surface_at(p, x, y);
+        let surface = hit.map_or(ptr::null_mut(), |(surface, ..)| surface);
+        let keyboard = wlr::wlr_seat_get_keyboard((*p).seat);
+        focus_surface(p, surface);
+        let root = if surface.is_null() {
+            ptr::null_mut()
+        } else {
+            wlr::wlr_surface_get_root_surface(surface)
+        };
+        // The press may start a grab (Mod+click on a window). A consumed
+        // press never reaches the client.
+        if !(*p).server.is_null() {
+            let mods = if keyboard.is_null() {
+                0
+            } else {
+                wlr::wlr_keyboard_get_modifiers(keyboard)
+            };
+            if crate::input::grab_button(&mut *(*p).server, root, e.button, mods, true, x, y) {
+                // The window leaves the pointer for the grab, so it is
+                // entered again (and sets its own cursor over ours) when the
+                // grab ends. Not while a held button keeps it on another.
+                wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"grabbing".as_ptr());
+                if (*(*p).seat).pointer_state.button_count == 0 {
+                    wlr::wlr_seat_pointer_clear_focus((*p).seat);
+                }
+                return;
+            }
+        }
+        // The first button down starts the implicit grab, on what is under
+        // the cursor, even if pointer focus hadn't caught up with it.
+        if (*(*p).seat).pointer_state.button_count == 0 {
+            match hit {
+                None => wlr::wlr_seat_pointer_clear_focus((*p).seat),
+                Some((surface, sx, sy, buffer)) => {
+                    if surface != (*(*p).seat).pointer_state.focused_surface {
+                        wlr::wlr_seat_pointer_notify_enter((*p).seat, surface, sx, sy);
+                    }
+                    (*p).press_held = true;
+                    (*p).press_origin = (x - sx, y - sy);
+                    press_buffer_forget(p);
+                    (*p).press_buffer = buffer;
+                    (*p).press_buffer_destroy = wl::listen(
+                        &mut (*buffer).node.events.destroy,
+                        handle_press_buffer_destroy,
+                        userdata,
+                    );
+                }
+            }
+        }
+    } else if !(*p).server.is_null()
+        && crate::input::grab_button(&mut *(*p).server, ptr::null_mut(), e.button, 0, false, x, y)
+    {
+        // A release ends an active grab and goes with it: the client never
+        // saw the press. The pointer goes back to what is under it, whose
+        // cursor replaces the grab's. Not a hover focus: a drag ending over
+        // a neighbour doesn't pick it.
+        if (*(*p).seat).pointer_state.button_count == 0 {
+            pointer_update(p, e.time_msec, false);
+        }
+        return;
+    }
+    wlr::wlr_seat_pointer_notify_button((*p).seat, e.time_msec, e.button, e.state);
+    // The last button up ends the implicit grab: the pointer enters what it
+    // was released over (focusing it, with focus_follows_mouse).
+    if e.state == wlr::wl_pointer_button_state_WL_POINTER_BUTTON_STATE_RELEASED
+        && (*(*p).seat).pointer_state.button_count == 0
+        && (*p).press_held
+    {
+        (*p).press_held = false;
+        press_buffer_forget(p);
+        pointer_update(p, e.time_msec, true);
+    }
+}
+
+unsafe extern "C" fn handle_axis(userdata: *mut c_void, data: *mut c_void) {
+    let p = userdata as *mut Pointer;
+    let e = &*(data as *mut wlr::wlr_pointer_axis_event);
+    wlr::wlr_seat_pointer_notify_axis(
+        (*p).seat,
+        e.time_msec,
+        e.orientation,
+        e.delta,
+        e.delta_discrete,
+        e.source,
+        e.relative_direction,
+    );
+}
+
+unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
+    wlr::wlr_seat_pointer_notify_frame((*(userdata as *mut Pointer)).seat);
+}
+
+/// A client sets the cursor image over its own surfaces (an I-beam over
+/// text, none for a video); honoured only from the client with pointer
+/// focus, so a window can't change the cursor over another.
+unsafe extern "C" fn handle_request_set_cursor(userdata: *mut c_void, data: *mut c_void) {
+    let p = userdata as *mut Pointer;
+    let e = &*(data as *mut wlr::wlr_seat_pointer_request_set_cursor_event);
+    if e.seat_client == (*(*p).seat).pointer_state.focused_client {
+        wlr::wlr_cursor_set_surface((*p).cursor, e.surface, e.hotspot_x, e.hotspot_y);
+    }
+}
+
+/// Start using a pointer device (mouse, touchpad).
+pub(crate) unsafe fn add_pointer(cursor: *mut wlr::wlr_cursor, device: *mut wlr::wlr_input_device) {
+    wlr::wlr_cursor_attach_input_device(cursor, device);
+    eprintln!("0xin: pointer attached");
+}

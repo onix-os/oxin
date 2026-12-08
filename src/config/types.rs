@@ -128,7 +128,7 @@ pub enum GestureTrigger {
     /// another edge zone) that travels far enough sideways to reach close to
     /// a physical edge — browser-style back/forward, distinct from
     /// EdgeLeftIn/EdgeRightIn which only fire for touches starting at the
-    /// edge. See to_edge_candidate in shim/input.c.
+    /// edge. See `to_edge_candidate` in src/touch.rs.
     ToLeft = 19,
     ToRight = 20,
     /// Right-edge counterpart to EdgeLeftUp/EdgeLeftDown — same 28px-strip,
@@ -144,7 +144,7 @@ pub enum GestureTrigger {
     /// triggers have no meaning at all on a device that is not the screen.
     ///
     /// libinput has already done the recognition by the time these arrive —
-    /// see shim/pointer_gestures.c.
+    /// see src/touchpad.rs.
     PadThreeLeft = 23,
     PadThreeRight = 24,
     PadThreeUp = 25,

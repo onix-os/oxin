@@ -1011,7 +1011,7 @@ mod registrars {
 
     /// Touchpad triggers live in their own `pad-` namespace, and their bits
     /// have to stay clear of the touchscreen ones — `gesture_mask` is a u32
-    /// and the shim tests it with `1 << trigger`, so an overlap would make one
+    /// and the recognizers test it with `1 << trigger`, so an overlap would make one
     /// device silently fire the other's binding.
     #[test]
     fn touchpad_gestures_bind_and_get_their_own_bits() {

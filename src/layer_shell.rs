@@ -6,7 +6,7 @@ use crate::{wl, wlr};
 use std::os::raw::c_void;
 use std::ptr;
 
-/// Called by the shim when a client creates a layer-shell surface (a bar,
+/// A client created a layer-shell surface (a bar,
 /// panel, or wallpaper — e.g. quickshell). Assigns an output if the client
 /// didn't request one, places it in the scene tree matching its layer, and
 /// registers its lifecycle listeners.

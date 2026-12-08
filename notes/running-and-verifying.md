@@ -81,7 +81,7 @@
   per-monitor (Stage 6a).
 - **VT switching (Stage 6b):** `wlr_backend_autocreate` now hands us the
   `wlr_session`; `Ctrl+Alt+F1..F12` calls `wlr_session_change_vt` (handled in
-  `handle_keybinding` before config binds; the shim no-ops it when nested). Test
+  `handle_keybinding` before config binds; a no-op when nested, with no session). Test
   on a TTY: launch 0xin on VT5, press `Ctrl+Alt+F1` to jump back to Hyprland on
   tty1, then `Ctrl+Alt+F5` to return. Watch for a clean repaint on return — if it
   comes back black/frozen, we need session active-event handling (re-render outputs

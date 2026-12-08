@@ -80,8 +80,8 @@
 
           # One entry per pkg-config module `build.rs` probes, plus wayland-protocols for
           # its `pkgdatadir` variable. libglvnd provides the `egl` and `glesv2` .pc files;
-          # libdrm and pixman are here because the C shim and wlroots' own headers include
-          # <drm_fourcc.h> and <pixman.h>. The rest of what 0xin links (libseat, libgbm,
+          # libdrm and pixman are in wlroots' `Requires.private`, and its headers include
+          # <pixman.h>. The rest of what 0xin links (libseat, libgbm,
           # libinput, libdisplay-info, …) is pulled in by wlroots and needs no entry —
           # see `ldd` on a built binary.
           buildInputs = [

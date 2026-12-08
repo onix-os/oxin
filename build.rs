@@ -1,10 +1,11 @@
 //! Build script: the FFI pipeline for 0xin.
 //!
 //! 1. Locate wlroots 0.19 + wayland-server via pkg-config (emits linker flags).
-//! 2. Generate the xdg-shell protocol server header with wayland-scanner —
-//!    wlroots' xdg headers #include it, and it isn't shipped as a system header.
-//! 3. Compile our C shim against those headers.
-//! 4. Run bindgen over wrapper.h for the functions Rust calls directly.
+//! 2. Generate the protocol server headers wlroots' own headers #include
+//!    (xdg-shell and others) with wayland-scanner: they aren't system headers.
+//! 3. Run bindgen over wrapper.h: everything of wlroots, libwayland and
+//!    xkbcommon Rust uses, with real struct layouts. There is no C of 0xin's
+//!    own to compile.
 
 use std::env;
 use std::path::PathBuf;
@@ -21,7 +22,7 @@ fn main() {
     let wayland = pkg_config::Config::new()
         .probe("wayland-server")
         .expect("wayland-server not found via pkg-config");
-    // Our shim calls xkbcommon directly (keymap compilation), so link it.
+    // xkbcommon: keymaps for keyboards, and key names in the config.
     let xkbcommon = pkg_config::Config::new()
         .probe("xkbcommon")
         .expect("xkbcommon not found via pkg-config");
@@ -111,8 +112,8 @@ fn main() {
         "wayland-scanner failed on {image_copy_xml}"
     );
 
-    // Include dirs shared by the shim build (cc) and bindgen (clang): the
-    // library headers plus OUT_DIR for our generated protocol header.
+    // Include dirs for bindgen (clang): the library headers plus OUT_DIR for
+    // the generated protocol headers.
     let mut include_paths: Vec<PathBuf> = wlroots
         .include_paths
         .iter()
@@ -125,37 +126,16 @@ fn main() {
         .collect();
     include_paths.push(out_dir.clone());
 
-    // 3. Compile the C shim. WLR_USE_UNSTABLE is set inside each .c file. Split
-    //    by protocol (core listener glue, then one file per Wayland protocol)
-    //    so no single file covers more than one concern.
-    let shim_files = [
-        "shim/core.c",
-        "shim/keyboard_seat.c",
-        "shim/pointer.c",
-        "shim/pointer_gestures.c",
-        "shim/touch_gestures.c",
-        "shim/touch_multi.c",
-        "shim/touch_events.c",
-    ];
-    let mut shim = cc::Build::new();
-    shim.files(shim_files);
-    for path in &include_paths {
-        shim.include(path);
-    }
-    shim.compile("oxide_shim");
-    // `cc` emits the static shim archive here. Repeat xkbcommon after it so
-    // strict `--as-needed` linkers (Alpine/musl, and NixOS' cc wrapper) see the
-    // library after the shim's xkb_* references instead of discarding the
-    // earlier pkg-config link flag before those references appear. Same story
-    // for GLESv2, which the Rust renderer (src/render) calls directly, and for
-    // pixman, whose regions it reads damage from.
+    // Named again, after everything else: strict `--as-needed` linkers
+    // (Alpine/musl, NixOS' cc wrapper) have dropped pkg-config's earlier
+    // flags for libraries 0xin calls directly: xkbcommon (keymaps), GLESv2
+    // (the renderer, src/render) and pixman (damage regions).
     println!("cargo:rustc-link-lib=xkbcommon");
     println!("cargo:rustc-link-lib=GLESv2");
     println!("cargo:rustc-link-lib=pixman-1");
 
-    // 4. Generate Rust bindings for wlroots, libwayland and xkbcommon, and
-    //    the few libc pieces Rust needs. The shim's own functions are
-    //    declared by hand in src/ffi.rs.
+    // 3. Generate Rust bindings for wlroots, libwayland and xkbcommon, and
+    //    the few libc pieces Rust needs.
     let clang_args: Vec<String> = include_paths
         .iter()
         .map(|p| format!("-I{}", p.display()))
@@ -166,7 +146,7 @@ fn main() {
         .clang_args(&clang_args)
         // Everything of wlroots, libwayland and xkbcommon that wrapper.h
         // pulls in, with real struct layouts: Rust calls and reads them
-        // directly (the C shim this replaces is being ported file by file).
+        // directly.
         .allowlist_function("wlr_.*|wl_.*|xkb_.*|pixman_region32_.*")
         .allowlist_type("wlr_.*|wl_.*|xkb_.*")
         .allowlist_var("WLR_.*|WL_.*|XKB_.*")
@@ -187,12 +167,6 @@ fn main() {
         .expect("failed to write wlr_bindings.rs");
 
     println!("cargo:rerun-if-changed=wrapper.h");
-    for file in &shim_files {
-        println!("cargo:rerun-if-changed={file}");
-    }
-    println!("cargo:rerun-if-changed=shim/oxide_shim.h");
-    println!("cargo:rerun-if-changed=shim/oxide_shim_internal.h");
-    println!("cargo:rerun-if-changed=shim/input_internal.h");
     println!("cargo:rerun-if-changed=protocols/wlr-layer-shell-unstable-v1.xml");
     println!("cargo:rerun-if-changed=protocols/wlr-output-power-management-unstable-v1.xml");
 }

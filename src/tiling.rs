@@ -4,7 +4,6 @@
 //! to the scene. Also directional focus/move and layer-shell arrangement.
 
 use crate::config::Direction;
-use crate::ffi::*;
 use crate::layout::{tree_insert_at, tree_leaf_count, tree_rects, tree_remove};
 use crate::scene;
 use crate::state::*;
@@ -101,7 +100,7 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
     // focus_follows_mouse — the next nudge is not mistaken for entering it.
     // A Mod+drag owns the cursor until it ends.
     if server.grab == GrabMode::None {
-        oxide_cursor_rebase(server.cursor);
+        crate::cursor::rebase(server.cursor);
     }
 }
 
@@ -297,7 +296,7 @@ pub(crate) unsafe fn arrange_layers(server: &mut Server, output_idx: usize) {
         let usable_bottom = uy + uh;
         let reserved_bottom = full.y + full.height - usable_bottom;
         if reserved_bottom > 0 {
-            oxide_cursor_set_keyboard_height(server.cursor, reserved_bottom);
+            crate::cursor::set_keyboard_height(server.cursor, reserved_bottom);
             if !o.gesture_handle.is_null() {
                 scene::set_rect_position(
                     o.gesture_handle,

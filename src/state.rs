@@ -45,9 +45,8 @@ pub(crate) struct TileResizeGrab {
 /// How many frames to force-repaint after an output comes up or the VT resumes.
 pub(crate) const REPAINT_FRAMES: u32 = 3;
 
-/// Long-lived compositor state. We hand a pointer to this to the shim as the
-/// `userdata` for the new_output callback, so the handler can reach the scene
-/// and layout it needs to wire up each output.
+/// Long-lived compositor state. A pointer to it is the `userdata` of most
+/// wlroots listeners (`wl::listen`), so each handler can reach it.
 pub(crate) struct Server {
     pub(crate) display: *mut wlr::wl_display,
     /// The login session (DRM/libseat); NULL when running nested. Used for VT

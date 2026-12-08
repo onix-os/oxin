@@ -61,7 +61,7 @@ unsafe fn layout_box(server: &Server, output: *mut wlr::wlr_output) -> (i32, i32
     (b.x, b.y, b.width, b.height)
 }
 
-/// Called by the shim when the backend produces an output (one window, here).
+/// The backend produced an output (a monitor, or a window when nested).
 pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *mut c_void) {
     let server = &mut *(userdata as *mut Server);
     let output = data as *mut wlr::wlr_output;
@@ -109,7 +109,7 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
     );
     let wallpaper = wallpaper::create_for_output(server, x, y, w, h);
     // Phone profiles opt into a small compositor-owned handle. Its larger
-    // invisible touch target is implemented in the input shim.
+    // invisible touch target is in src/touch.rs.
     let gesture_handle = if server.config.has_keyboard_handle() {
         add_gesture_handle(server, x, y, w, h)
     } else {
@@ -249,7 +249,7 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
     crate::events::emit(server, "monitorremoved", &name);
 }
 
-/// Called by the shim on every session active change (VT switch away/back).
+/// The session became active or inactive (VT switch away and back).
 /// On a VT switch the outputs aren't destroyed — they're re-modeset to black —
 /// and idle clients never redraw, so on regaining the VT we schedule a frame on
 /// each output to force a full repaint (the post-modeset swapchain is fresh, so
@@ -313,7 +313,7 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
     );
 }
 
-/// Called by the shim each time the output is ready for a new frame. For the
+/// The output is ready for a new frame. For the
 /// first few frames after the output comes up / the VT resumes, force a full
 /// repaint (toggle the full-screen background to damage the whole output) so
 /// idle windows — which generate no damage of their own — are re-presented.

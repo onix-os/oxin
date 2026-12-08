@@ -19,7 +19,6 @@
 //!
 //! Workspace numbers are 0-based in here and 1-based wherever a user sees one.
 
-use crate::ffi::oxide_cursor_warp;
 use crate::state::{Server, Toplevel, Workspace, MAX_WORKSPACE};
 use crate::tiling::{active_output, refresh, tree_track, tree_untrack};
 
@@ -258,7 +257,7 @@ pub(crate) unsafe fn focus_windows_of(server: &mut Server, id: usize) {
 /// output (`tiling::active_output` follows the cursor).
 pub(crate) unsafe fn warp_to(server: &Server, out: usize) {
     let o = &server.outputs[out];
-    oxide_cursor_warp(
+    crate::cursor::warp(
         server.cursor,
         f64::from(o.x) + f64::from(o.w) / 2.0,
         f64::from(o.y) + f64::from(o.h) / 2.0,

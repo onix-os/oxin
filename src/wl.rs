@@ -1,6 +1,5 @@
-//! Wayland plumbing in Rust: listening to a `wl_signal`, and fd/timer
-//! sources on the event loop. What `shim/core.c` did for the Rust side; the
-//! C files still being ported keep their own copy until they are.
+//! Wayland plumbing: listening to a `wl_signal`, and fd/timer sources on the
+//! event loop.
 //!
 //! A listener is a plain function plus a userdata pointer, not a closure:
 //! handlers often remove their own listener while running (every destroy

@@ -1,6 +1,5 @@
 //! Secure ext-session-lock-v1 lifecycle and scene/input isolation.
 
-use crate::ffi::oxide_cursor_set_locked;
 use crate::keybindings::focus_index;
 use crate::scene;
 use crate::state::{LockSurface, Server};
@@ -82,7 +81,7 @@ unsafe extern "C" fn handle_new_lock(userdata: *mut c_void, data: *mut c_void) {
     force_portrait(server);
     cover_all_outputs(server);
     wlr::wlr_seat_keyboard_clear_focus(server.seat);
-    oxide_cursor_set_locked(server.cursor, true);
+    crate::cursor::set_locked(server.cursor, true);
 
     let events = &mut (*lock).events;
     server.lock_new_surface_listener =
@@ -158,7 +157,7 @@ unsafe extern "C" fn handle_unlock(userdata: *mut c_void, _data: *mut c_void) {
     server.locked = false;
     crate::scene::set_tree_enabled(server.tree_session_lock, false);
     clear_fallbacks(server);
-    oxide_cursor_set_locked(server.cursor, false);
+    crate::cursor::set_locked(server.cursor, false);
 
     if !server.outputs.is_empty() {
         let workspace = active_workspace(server);

@@ -74,12 +74,11 @@ The split is deliberate:
 
 - **Rust owns all policy** — the window list, tiling layout, workspaces, keybindings,
   config, and overall flow (`src/main.rs`, `src/config/`, `src/lua/`).
-- **A shrinking C shim** (`shim/`) still holds the wlroots glue for the parts not
-  yet moved to Rust: keyboard, pointer and touch. Everything else talks to wlroots
-  from Rust: `bindgen` gives it the real struct layouts, and it listens to wlroots
-  signals itself (`src/wl.rs`).
+- **No C of its own.** 0xin talks to wlroots straight from Rust: `bindgen` gives
+  it the real struct layouts, and it listens to wlroots signals itself
+  (`src/wl.rs`).
 - **wlroots** is the C library doing the heavy lifting (DRM/KMS modesetting, libinput,
-  the scene graph, protocol plumbing). We bind to it with `bindgen` + the shim, and
+  the scene graph, protocol plumbing). We bind to it with `bindgen`, and
   only replace the parts 0xin needs to do differently: frames are drawn by 0xin's
   own GLES2 renderer (`src/render`), which is what rounds window corners for free.
 
@@ -101,8 +100,8 @@ cargo build
 ```
 
 The build script (`build.rs`) finds wlroots via `pkg-config`, generates the
-`xdg-shell` protocol header with `wayland-scanner`, compiles the C shim, and runs
-`bindgen` over `wrapper.h`.
+protocol headers wlroots includes with `wayland-scanner`, and runs `bindgen` over
+`wrapper.h`.
 
 ### Install
 
@@ -605,9 +604,9 @@ reappear correctly.
 | `src/reload.rs`, `src/config_watch.rs` | Live config reload, and the inotify watcher that triggers it on save |
 | `src/render/`             | 0xin's own GLES2 renderer: draws each output frame         |
 | `src/bin/0xinctl.rs`      | Runtime control command                                    |
+| `src/seat.rs`, `src/cursor.rs`, `src/touchpad.rs`, `src/touch.rs` | Keyboards, pointer, touchpad and touchscreen input, gestures included |
 | `src/wl.rs`               | Listening to wlroots signals; event-loop fd and timer sources |
-| `shim/`                   | What is left of the C shim (being moved to Rust)           |
-| `build.rs`, `wrapper.h`   | The FFI pipeline (pkg-config, wayland-scanner, cc, bindgen) |
+| `build.rs`, `wrapper.h`   | The FFI pipeline (pkg-config, wayland-scanner, bindgen)     |
 | `notes/`                  | Architecture, toolchain, and run/verify notes (working reference) |
 | `docs/`, `book.toml`      | The mdBook doc site source — narrative chapters + phase build log |
 | `KICKOFF.md`              | The project's mission and learning-first working rules    |

@@ -1,7 +1,7 @@
 // Bindgen entry point: everything #included here becomes Rust declarations.
 //
 // wlroots gates its real API behind WLR_USE_UNSTABLE — without this define the
-// headers expand to `#error`. The shim .c sets the same define for itself.
+// headers expand to `#error`.
 #define WLR_USE_UNSTABLE
 
 #include <wayland-server-core.h>     // wl_display_*, wl_event_loop
@@ -19,6 +19,7 @@
 #include <wlr/types/wlr_subcompositor.h>  // wlr_subcompositor_create
 #include <wlr/types/wlr_data_device.h>    // wlr_data_device_manager_create
 #include <wlr/types/wlr_primary_selection_v1.h> // wlr_primary_selection_v1_device_manager_create
+#include <wlr/types/wlr_primary_selection.h> // wlr_seat_set_primary_selection
 #include <wlr/types/wlr_cursor.h>         // wlr_cursor (opaque to Rust)
 #include <wlr/types/wlr_input_device.h>   // wlr_input_device (opaque to Rust)
 #include <wlr/types/wlr_output.h>         // wlr_output, wlr_output_init_render
@@ -35,6 +36,10 @@
 #include <wlr/types/wlr_fractional_scale_v1.h> // wlr_fractional_scale_manager_v1_create
 #include <wlr/types/wlr_pointer_gestures_v1.h> // wlr_pointer_gestures_v1_create
 #include <wlr/types/wlr_keyboard.h>       // wlr_keyboard (keycodes, modifiers)
+#include <wlr/types/wlr_pointer.h>        // pointer events (motion, button, axis, gestures)
+#include <wlr/types/wlr_touch.h>          // touch events
+#include <wlr/types/wlr_xcursor_manager.h> // the cursor's own images
+#include <wlr/types/wlr_virtual_keyboard_v1.h> // on-screen keyboards, remote desktops
 #include <wlr/types/wlr_session_lock_v1.h> // ext-session-lock-v1
 #include <wlr/types/wlr_text_input_v3.h>  // text-input-v3 (on-screen keyboard)
 #include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h> // all keys to a remote desktop

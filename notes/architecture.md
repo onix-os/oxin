@@ -1,7 +1,7 @@
 # Architecture: Rust / C-shim division of labor (as of Stage 2)
 
-> Historical. The shim is being moved to Rust; `docs/architecture.md` has how
-> it stands now.
+> Historical. The shim was moved to Rust in 2026-12 and is gone;
+> `docs/architecture.md` has how it stands now.
 
 0xin is Rust-first with a thin C shim (`shim/oxide_shim.c`) for the FFI that
 is unsafe or awkward over bindgen. The dividing line, learned in practice:

@@ -7,8 +7,9 @@
   - include dirs: `/usr/include/wlroots-0.19 /usr/include/pixman-1 /usr/include/libdrm`
   - link flag: `-lwlroots-0.19`
   - **All wlroots headers require `-DWLR_USE_UNSTABLE`** or they expand to `#error`.
-- FFI strategy: **bindgen** (types/functions) + a **thin C shim** in `shim/` for the
-  `wl_listener`/`wl_signal` glue that is unsafe/awkward over raw FFI.
+- FFI strategy: **bindgen** (all of wlroots/libwayland/xkbcommon, real struct
+  layouts). There was a thin C shim in `shim/` for the `wl_listener`/`wl_signal`
+  glue until 2026-12; that is Rust now (`src/wl.rs`).
 - bindgen needs libclang: `/usr/lib/libclang.so` (clang 22).
 - Test clients: `foot` (terminal, Stage 3); `wayland-info` from `wayland-utils` (Stage 1).
 - Other dev libs already present: wayland 1.25, wayland-protocols 1.49, xkbcommon 1.13,

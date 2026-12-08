@@ -1,7 +1,6 @@
 //! Keybinding dispatch: VT switching, and the config's bind table.
 
 use crate::config::{Action, Direction, MOD_ALT, MOD_CTRL, MOD_MASK};
-use crate::ffi::*;
 use crate::layout::tree_resize;
 use crate::scene;
 use crate::state::*;
@@ -96,7 +95,7 @@ pub(crate) unsafe fn set_keyboard_visible(server: &mut Server, visible: bool) {
     };
     spawn(&command);
     server.keyboard_visible = visible;
-    oxide_cursor_set_keyboard_visible(server.cursor, visible);
+    crate::cursor::set_keyboard_visible(server.cursor, visible);
     for output in &server.outputs {
         if !output.gesture_handle.is_null() {
             let y = output.y + output.h
@@ -111,7 +110,7 @@ pub(crate) unsafe fn set_keyboard_visible(server: &mut Server, visible: bool) {
 }
 
 /// Standard text-input-v3 clients reach the same provider-neutral keyboard
-/// controller as manual gestures. `data` is the boolean encoded by the shim.
+/// controller as manual gestures.
 /// Whether the focused client has a text field enabled (src/text_input.rs):
 /// show the on-screen keyboard for it, never over the lock screen.
 pub(crate) unsafe fn text_input_changed(server: &mut Server, enabled: bool) {
@@ -153,17 +152,16 @@ fn reset_child_signals() {
     }
 }
 
-/// Called by the shim for each key press; returns true to consume the key.
-/// We look the (modifiers, keysym) up in the config's bind table; an unmatched
-/// chord falls through to the focused app.
-pub(crate) unsafe extern "C" fn handle_keybinding(
-    userdata: *mut c_void,
+/// Every key press and release (`seat`); returns true to consume the key.
+/// The (modifiers, keysym) is looked up in the config's bind table; an
+/// unmatched chord falls through to the focused app.
+pub(crate) unsafe fn handle_keybinding(
+    server: &mut Server,
     keysym: u32,
     modifiers: u32,
     pressed: bool,
     is_virtual: bool,
 ) -> bool {
-    let server = &mut *(userdata as *mut Server);
     let mods = modifiers & MOD_MASK;
 
     // The lock client owns all physical and virtual keyboard input. Returning
@@ -217,7 +215,7 @@ pub(crate) unsafe extern "C" fn handle_keybinding(
                 server.event_loop,
                 binding.duration_ms,
                 handle_hold_timer,
-                userdata,
+                server as *mut Server as *mut c_void,
             );
             if server.hold_source.is_null() {
                 eprintln!("0xin: failed to arm hold binding timer");
