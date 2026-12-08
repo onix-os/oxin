@@ -110,13 +110,14 @@ libseat, libgbm, libinput, libdisplay-info, libliftoff — is pulled in by wlroo
 needs no entry. `libclang` comes from `rustPlatform.bindgenHook`, which sets the
 include arguments bindgen needs.
 
-`libdrm` and `pixman-1` are probed by name for a reason worth knowing: wlroots lists
-its dependencies under `Requires.private`, and whether their include paths reach a
+`pixman-1` is probed by name for a reason worth knowing: wlroots lists its
+dependencies under `Requires.private`, and whether their include paths reach a
 compile depends on how the `.pc` chain gets resolved. On Arch they arrive for free, so
-`shim/output.c`'s `#include <drm_fourcc.h>` and wlroots' own `#include <pixman.h>` just
-work; in a Nix build sandbox they do not, and the compile fails on a missing header.
-Naming both in `build.rs` costs nothing and makes the build independent of that
-difference — which is why the fix lives in `build.rs` rather than in `flake.nix`.
+wlroots' own `#include <pixman.h>` just works; in a Nix build sandbox it does not, and
+the compile fails on a missing header. Naming it in `build.rs` costs nothing and makes
+the build independent of that difference — which is why the fix lives in `build.rs`
+rather than in `flake.nix`. (`libdrm` was probed the same way while the C shim drew
+pixel buffers with `<drm_fourcc.h>`'s format macros; that code is Rust now.)
 
 ### Running the Nix build on a non-NixOS host
 

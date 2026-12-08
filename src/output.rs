@@ -5,10 +5,62 @@ use crate::session_lock;
 use crate::state::*;
 use crate::tiling::{arrange_layers, refresh};
 use crate::wallpaper;
-use crate::wlr;
 use crate::workspaces;
+use crate::{scene, wl, wlr};
 use std::ffi::CStr;
+use std::mem::MaybeUninit;
 use std::os::raw::c_void;
+use std::ptr;
+
+/// The connector name (e.g. "eDP-1", "HDMI-A-1").
+unsafe fn output_name(output: *mut wlr::wlr_output) -> String {
+    CStr::from_ptr((*output).name)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Commit a change to `output`: `change` fills in the new state.
+unsafe fn commit(output: *mut wlr::wlr_output, change: impl FnOnce(*mut wlr::wlr_output_state)) {
+    let mut state = MaybeUninit::<wlr::wlr_output_state>::uninit();
+    wlr::wlr_output_state_init(state.as_mut_ptr());
+    change(state.as_mut_ptr());
+    wlr::wlr_output_commit_state(output, state.as_ptr());
+    wlr::wlr_output_state_finish(state.as_mut_ptr());
+}
+
+/// Turn the output on at `scale`, in its preferred mode. Windowed backends
+/// (nested Wayland/X11) have no modes; only real displays do.
+unsafe fn enable(output: *mut wlr::wlr_output, scale: f32) {
+    commit(output, |state| {
+        wlr::wlr_output_state_set_enabled(state, true);
+        let mode = wlr::wlr_output_preferred_mode(output);
+        if !mode.is_null() {
+            wlr::wlr_output_state_set_mode(state, mode);
+        }
+        wlr::wlr_output_state_set_scale(state, scale);
+    });
+}
+
+/// Turn the display on or off (DPMS), leaving mode and scale alone.
+pub(crate) unsafe fn set_powered(output: *mut wlr::wlr_output, on: bool) {
+    commit(output, |state| wlr::wlr_output_state_set_enabled(state, on));
+}
+
+/// Rotate/flip: `transform` is a `WL_OUTPUT_TRANSFORM_*` value. For 90/270
+/// the output's width and height swap, which the layout box picks up.
+unsafe fn set_transform(output: *mut wlr::wlr_output, transform: u32) {
+    commit(output, |state| {
+        wlr::wlr_output_state_set_transform(state, transform)
+    });
+}
+
+/// The output's box in layout coordinates: x, y, width, height.
+unsafe fn layout_box(server: &Server, output: *mut wlr::wlr_output) -> (i32, i32, i32, i32) {
+    let mut b = MaybeUninit::<wlr::wlr_box>::zeroed();
+    wlr::wlr_output_layout_get_box(server.output_layout, output, b.as_mut_ptr());
+    let b = b.assume_init();
+    (b.x, b.y, b.width, b.height)
+}
 
 /// Called by the shim when the backend produces an output (one window, here).
 pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *mut c_void) {
@@ -21,9 +73,7 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
     // A `monitor = NAME, XxY[, SCALE]` config entry for this connector name
     // (e.g. "HDMI-A-1") gives it an explicit position/scale; otherwise it
     // keeps the default auto-placement/scale below.
-    let name = CStr::from_ptr(oxide_output_name(output))
-        .to_string_lossy()
-        .into_owned();
+    let name = output_name(output);
     let monitor_cfg = server
         .config
         .monitors
@@ -32,7 +82,7 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         .cloned();
     let scale = monitor_cfg.as_ref().map_or(1.0, |m| m.scale);
 
-    oxide_output_enable(output, scale);
+    enable(output, scale);
 
     // Place the output in the layout — explicit position if configured,
     // else auto (to the right of existing ones) — and tie that layout slot
@@ -46,20 +96,25 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
     wlr::wlr_scene_output_layout_add_output(server.scene_layout, layout_output, scene_output);
 
     // Read this output's box (position + size) in layout coords for tiling.
-    let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
-    oxide_output_layout_get_box(server.output_layout, output, &mut x, &mut y, &mut w, &mut h);
+    let (x, y, w, h) = layout_box(server, output);
 
     // Background node for this output, placed at its layout origin.
     let (r, g, b) = server.config.background;
-    let background =
-        oxide_scene_add_output_background(server.tree_bg_fallback, output, x, y, r, g, b);
+    let background = scene::add_rect(
+        server.tree_bg_fallback,
+        x,
+        y,
+        (*output).width,
+        (*output).height,
+        [r, g, b, 1.0],
+    );
     let wallpaper = wallpaper::create_for_output(server, x, y, w, h);
     // Phone profiles opt into a small compositor-owned handle. Its larger
     // invisible touch target is implemented in the input shim.
     let gesture_handle = if server.config.has_keyboard_handle() {
         add_gesture_handle(server, x, y, w, h)
     } else {
-        std::ptr::null_mut()
+        ptr::null_mut()
     };
 
     // Render through the scene on every frame. The frame callback needs to find
@@ -70,8 +125,16 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         scene_output,
         wlr_output: output,
     }));
-    let frame_listener = oxide_output_add_frame(output, handle_frame, frame_ctx as *mut c_void);
-    let destroy_listener = oxide_output_add_destroy(output, handle_output_destroy, userdata);
+    let frame_listener = wl::listen(
+        &mut (*output).events.frame,
+        handle_frame,
+        frame_ctx as *mut c_void,
+    );
+    let destroy_listener = wl::listen(
+        &mut (*output).events.destroy,
+        handle_output_destroy,
+        userdata,
+    );
 
     server.outputs.push(Output {
         wlr_output: output,
@@ -128,7 +191,7 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
     // Kick the first paint via a scheduled frame rather than rendering now: the
     // output may not be ready this instant (esp. on VT resume). The frame handler
     // forces a full repaint for the first few frames, so idle windows reappear.
-    oxide_output_schedule_frame(output);
+    wlr::wlr_output_schedule_frame(output);
 
     eprintln!(
         "0xin: output {name} online @ {x},{y} {w}x{h} — workspace {}",
@@ -152,17 +215,17 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
     let o = &server.outputs[pos];
     // Remove the frame listener first (so no more frame callbacks), then it's
     // safe to free the FrameCtx it referenced.
-    oxide_listener_remove(o.frame_listener);
-    oxide_listener_remove(o.destroy_listener);
-    oxide_scene_rect_destroy(o.background);
+    wl::remove(o.frame_listener);
+    wl::remove(o.destroy_listener);
+    scene::destroy_rect(o.background);
     if !o.wallpaper.is_null() {
-        oxide_scene_wallpaper_destroy(o.wallpaper);
+        scene::destroy_image(o.wallpaper);
     }
     if !o.gesture_handle.is_null() {
-        oxide_scene_rect_destroy(o.gesture_handle);
+        scene::destroy_rect(o.gesture_handle);
     }
     if !o.lock_fallback.is_null() {
-        oxide_scene_rect_destroy(o.lock_fallback);
+        scene::destroy_rect(o.lock_fallback);
     }
     let frame_ctx = o.frame_ctx;
     let name = std::mem::take(&mut server.outputs[pos].name);
@@ -243,7 +306,7 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
     refresh(server);
     for o in &mut server.outputs {
         o.repaint_frames = REPAINT_FRAMES;
-        oxide_output_schedule_frame(o.wlr_output);
+        wlr::wlr_output_schedule_frame(o.wlr_output);
     }
     eprintln!(
         "0xin: session active — repainting {} output(s)",
@@ -265,8 +328,8 @@ unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
     {
         if server.outputs[pos].repaint_frames > 0 {
             let bg = server.outputs[pos].background;
-            oxide_scene_rect_set_enabled(bg, false);
-            oxide_scene_rect_set_enabled(bg, true);
+            scene::set_rect_enabled(bg, false);
+            scene::set_rect_enabled(bg, true);
             server.outputs[pos].repaint_frames -= 1;
             eprintln!(
                 "0xin: forced repaint (output {}, {} left)",
@@ -275,7 +338,7 @@ unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
             crate::render::render_output(server, ctx.scene_output);
             // Keep the loop alive until we've forced the full set of repaints.
             if server.outputs[pos].repaint_frames > 0 {
-                oxide_output_schedule_frame(ctx.wlr_output);
+                wlr::wlr_output_schedule_frame(ctx.wlr_output);
             }
             return;
         }
@@ -293,18 +356,21 @@ fn gesture_handle_position(x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
 }
 
 /// Draw the gesture handle for an output with this box.
-unsafe fn add_gesture_handle(server: &Server, x: i32, y: i32, w: i32, h: i32) -> *mut c_void {
+unsafe fn add_gesture_handle(
+    server: &Server,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> *mut wlr::wlr_scene_rect {
     let (hx, hy) = gesture_handle_position(x, y, w, h);
-    oxide_scene_add_rect(
+    scene::add_rect(
         server.tree_layer_overlay,
         hx,
         hy,
         HANDLE_W,
         HANDLE_H,
-        0.85,
-        0.85,
-        0.88,
-        1.0,
+        [0.85, 0.85, 0.88, 1.0],
     )
 }
 
@@ -316,12 +382,12 @@ pub(crate) unsafe fn apply_config(server: &mut Server) {
     let want_handle = server.config.has_keyboard_handle();
     for i in 0..server.outputs.len() {
         let o = &server.outputs[i];
-        oxide_scene_rect_set_color(o.background, r, g, b, 1.0);
+        scene::set_rect_color(o.background, [r, g, b, 1.0]);
         if want_handle && o.gesture_handle.is_null() {
             let handle = add_gesture_handle(server, o.x, o.y, o.w, o.h);
             server.outputs[i].gesture_handle = handle;
         } else if !want_handle && !o.gesture_handle.is_null() {
-            oxide_scene_rect_destroy(o.gesture_handle);
+            scene::destroy_rect(o.gesture_handle);
             server.outputs[i].gesture_handle = std::ptr::null_mut();
         }
         // An open keyboard lifts the handle by its configured height, which
@@ -331,9 +397,9 @@ pub(crate) unsafe fn apply_config(server: &mut Server) {
         if server.keyboard_visible && !o.gesture_handle.is_null() {
             let (hx, _) = gesture_handle_position(o.x, o.y, o.w, o.h);
             let hy = o.y + o.h - (server.config.virtual_keyboard_height + 8);
-            oxide_scene_rect_set_position(o.gesture_handle, hx, hy);
+            scene::set_rect_position(o.gesture_handle, hx, hy);
         }
-        oxide_output_schedule_frame(server.outputs[i].wlr_output);
+        wlr::wlr_output_schedule_frame(server.outputs[i].wlr_output);
     }
 }
 
@@ -344,7 +410,7 @@ pub(crate) unsafe fn rotate(server: &mut Server, name: &str, transform: u32) -> 
     let idx = server
         .outputs
         .iter()
-        .position(|o| CStr::from_ptr(oxide_output_name(o.wlr_output)).to_string_lossy() == name)
+        .position(|o| output_name(o.wlr_output) == name)
         .ok_or_else(|| format!("no output named {name}"))?;
 
     if server.outputs[idx].transform == transform {
@@ -352,19 +418,11 @@ pub(crate) unsafe fn rotate(server: &mut Server, name: &str, transform: u32) -> 
     }
 
     let wlr_output = server.outputs[idx].wlr_output;
-    oxide_output_set_transform(wlr_output, transform);
+    set_transform(wlr_output, transform);
 
     // wlroots recomputes the layout box from the output's new effective
     // (transform-swapped, for 90/270) size once the commit above lands.
-    let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
-    oxide_output_layout_get_box(
-        server.output_layout,
-        wlr_output,
-        &mut x,
-        &mut y,
-        &mut w,
-        &mut h,
-    );
+    let (x, y, w, h) = layout_box(server, wlr_output);
 
     {
         let o = &mut server.outputs[idx];
@@ -373,11 +431,11 @@ pub(crate) unsafe fn rotate(server: &mut Server, name: &str, transform: u32) -> 
         o.w = w;
         o.h = h;
         o.transform = transform;
-        oxide_scene_rect_set_size(o.background, w, h);
-        oxide_scene_rect_set_position(o.background, x, y);
+        scene::set_rect_size(o.background, w, h);
+        scene::set_rect_position(o.background, x, y);
         if !o.gesture_handle.is_null() {
             let (hx, hy) = gesture_handle_position(x, y, w, h);
-            oxide_scene_rect_set_position(o.gesture_handle, hx, hy);
+            scene::set_rect_position(o.gesture_handle, hx, hy);
         }
     }
 
@@ -395,7 +453,7 @@ pub(crate) unsafe fn rotate(server: &mut Server, name: &str, transform: u32) -> 
 
     let o = &mut server.outputs[idx];
     o.repaint_frames = REPAINT_FRAMES;
-    oxide_output_schedule_frame(o.wlr_output);
+    wlr::wlr_output_schedule_frame(o.wlr_output);
 
     eprintln!("0xin: output {name} rotated (transform {transform}) — now {w}x{h}");
     Ok(())
@@ -414,17 +472,9 @@ pub(crate) unsafe fn set_transform_for_lock(server: &mut Server, idx: usize, tra
     }
 
     let wlr_output = server.outputs[idx].wlr_output;
-    oxide_output_set_transform(wlr_output, transform);
+    set_transform(wlr_output, transform);
 
-    let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
-    oxide_output_layout_get_box(
-        server.output_layout,
-        wlr_output,
-        &mut x,
-        &mut y,
-        &mut w,
-        &mut h,
-    );
+    let (x, y, w, h) = layout_box(server, wlr_output);
 
     let o = &mut server.outputs[idx];
     o.x = x;
@@ -433,7 +483,68 @@ pub(crate) unsafe fn set_transform_for_lock(server: &mut Server, idx: usize, tra
     o.h = h;
     o.transform = transform;
     if !o.lock_fallback.is_null() {
-        oxide_scene_rect_set_size(o.lock_fallback, w, h);
-        oxide_scene_rect_set_position(o.lock_fallback, x, y);
+        scene::set_rect_size(o.lock_fallback, w, h);
+        scene::set_rect_position(o.lock_fallback, x, y);
     }
+}
+
+/// Add a headless output (`0xinctl headless-output add`): a monitor to test
+/// hotplug with, or one only a remote viewer sees. False when there is no
+/// headless backend.
+pub(crate) unsafe fn headless_add(backend: *mut wlr::wlr_backend, width: i32, height: i32) -> bool {
+    let headless = find_headless(backend);
+    !headless.is_null()
+        && !wlr::wlr_headless_add_output(headless, width as u32, height as u32).is_null()
+}
+
+/// Remove a headless output; false for any other kind. A real one belongs to
+/// its backend, which destroys it when the monitor is unplugged.
+pub(crate) unsafe fn headless_remove(output: *mut wlr::wlr_output) -> bool {
+    if !wlr::wlr_output_is_headless(output) {
+        return false;
+    }
+    wlr::wlr_output_destroy(output);
+    true
+}
+
+/// Give the backend a headless child if it has none, so headless outputs can
+/// be added next to real (DRM) or nested ones. Before the renderer is made.
+/// True if one was added.
+pub(crate) unsafe fn headless_ensure(
+    backend: *mut wlr::wlr_backend,
+    event_loop: *mut wlr::wl_event_loop,
+) -> bool {
+    if !wlr::wlr_backend_is_multi(backend) || !find_headless(backend).is_null() {
+        return false; // e.g. WLR_BACKENDS=headless already brought one
+    }
+    let headless = wlr::wlr_headless_backend_create(event_loop);
+    if headless.is_null() || !wlr::wlr_multi_backend_add(backend, headless) {
+        eprintln!(
+            "0xin: could not add a headless backend; `0xinctl headless-output add` will not work"
+        );
+        return false;
+    }
+    true
+}
+
+/// The headless backend: `backend` itself, or one inside it (what
+/// wlr_backend_autocreate returns is a multi-backend). Null if none.
+unsafe fn find_headless(backend: *mut wlr::wlr_backend) -> *mut wlr::wlr_backend {
+    unsafe extern "C" fn check(backend: *mut wlr::wlr_backend, data: *mut c_void) {
+        let found = data as *mut *mut wlr::wlr_backend;
+        if (*found).is_null() && wlr::wlr_backend_is_headless(backend) {
+            *found = backend;
+        }
+    }
+    let mut found = ptr::null_mut();
+    if wlr::wlr_backend_is_multi(backend) {
+        wlr::wlr_multi_for_each_backend(
+            backend,
+            Some(check),
+            &mut found as *mut *mut wlr::wlr_backend as *mut c_void,
+        );
+    } else if wlr::wlr_backend_is_headless(backend) {
+        found = backend;
+    }
+    found
 }

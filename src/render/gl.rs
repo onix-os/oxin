@@ -122,7 +122,7 @@ void main() {
 /// `round_half`: anything outside the box (a client-drawn shadow) goes, the
 /// straight edges stay as sharp as the pixel grid they sit on, and only the
 /// arcs are antialiased — each pixel covered by as much of it as lies
-/// inside. Border corners (shim/border.c) reach under that arc, so no gap
+/// inside. Border corners (src/border.rs) reach under that arc, so no gap
 /// shows between the two.
 const TEX_FRAG: &str = "
 varying vec2 v_texcoord;

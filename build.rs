@@ -25,18 +25,11 @@ fn main() {
     let xkbcommon = pkg_config::Config::new()
         .probe("xkbcommon")
         .expect("xkbcommon not found via pkg-config");
-    // Two header-only dependencies of the *compile*, asked for by name. wlroots
-    // lists both under `Requires.private`, so whether their include paths reach
-    // us for free depends on how the .pc chain is resolved — on Arch they do, in
-    // a Nix build sandbox they don't. Naming them is cheap and works everywhere.
-    //
-    // - libdrm: shim/output.c includes <drm_fourcc.h> for the DRM format
-    //   constants on the buffer it hands wlroots.
-    // - pixman: wlroots' own public headers (wlr/types/wlr_output.h and the
-    //   render headers) include <pixman.h>, so anything including them needs it.
-    let libdrm = pkg_config::Config::new()
-        .probe("libdrm")
-        .expect("libdrm not found via pkg-config");
+    // A header-only dependency of the *compile*, asked for by name: wlroots'
+    // own public headers (wlr/types/wlr_output.h and the render headers)
+    // include <pixman.h>, and wlroots lists pixman under `Requires.private`,
+    // so whether its include path reaches us for free depends on how the .pc
+    // chain is resolved — on Arch it does, in a Nix build sandbox it doesn't.
     let pixman = pkg_config::Config::new()
         .probe("pixman-1")
         .expect("pixman-1 not found via pkg-config");
@@ -125,7 +118,6 @@ fn main() {
         .iter()
         .chain(wayland.include_paths.iter())
         .chain(xkbcommon.include_paths.iter())
-        .chain(libdrm.include_paths.iter())
         .chain(pixman.include_paths.iter())
         .chain(glesv2.include_paths.iter())
         .chain(egl.include_paths.iter())
@@ -138,7 +130,6 @@ fn main() {
     //    so no single file covers more than one concern.
     let shim_files = [
         "shim/core.c",
-        "shim/output.c",
         "shim/xdg_shell.c",
         "shim/layer_shell.c",
         "shim/keyboard_seat.c",
@@ -147,7 +138,6 @@ fn main() {
         "shim/touch_gestures.c",
         "shim/touch_multi.c",
         "shim/touch_events.c",
-        "shim/border.c",
     ];
     let mut shim = cc::Build::new();
     shim.files(shim_files);
@@ -160,9 +150,7 @@ fn main() {
     // library after the shim's xkb_* references instead of discarding the
     // earlier pkg-config link flag before those references appear. Same story
     // for GLESv2, which the Rust renderer (src/render) calls directly, and for
-    // pixman, whose regions it reads damage from. libdrm is deliberately
-    // absent: the shim includes <drm_fourcc.h> for its format macros but calls
-    // no libdrm function, so it needs the header path, not the library.
+    // pixman, whose regions it reads damage from.
     println!("cargo:rustc-link-lib=xkbcommon");
     println!("cargo:rustc-link-lib=GLESv2");
     println!("cargo:rustc-link-lib=pixman-1");
@@ -186,9 +174,10 @@ fn main() {
         .allowlist_var("WLR_.*|WL_.*|XKB_.*")
         // The libc pieces 0xin needs, from the system headers so glibc and
         // musl each get their own layout: signals for spawning (see
-        // keybindings::reset_child_signals), inotify for config reload.
-        .allowlist_function("signal|sigemptyset|sigprocmask")
-        .allowlist_var("SIGCHLD|SIGINT|SIGTERM|SIG_SETMASK")
+        // keybindings::reset_child_signals), inotify for config reload, the
+        // clock frame callbacks are stamped with.
+        .allowlist_function("signal|sigemptyset|sigprocmask|clock_gettime")
+        .allowlist_var("SIGCHLD|SIGINT|SIGTERM|SIG_SETMASK|CLOCK_MONOTONIC")
         .allowlist_function("inotify_init1|inotify_add_watch|read")
         .allowlist_var("IN_.*")
         .layout_tests(false)

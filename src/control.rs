@@ -1,6 +1,5 @@
 //! Tiny line-based local control socket used by the bundled `0xinctl`.
 
-use crate::ffi::{oxide_headless_add_output, oxide_headless_remove_output};
 use crate::state::Server;
 use crate::wallpaper;
 use crate::wlr;
@@ -184,7 +183,7 @@ unsafe fn headless_output(server: &mut Server, argument: &str) -> Result<(), Str
             .and_then(|(w, h)| Some((w.parse::<i32>().ok()?, h.parse::<i32>().ok()?)))
             .filter(|&(w, h)| w > 0 && h > 0)
             .ok_or("expected `headless-output add WIDTHxHEIGHT`")?;
-        if !oxide_headless_add_output(server.backend, w, h) {
+        if !crate::output::headless_add(server.backend, w, h) {
             return Err("no headless backend (it failed to start; see the 0xin log)".into());
         }
         return Ok(());
@@ -196,7 +195,7 @@ unsafe fn headless_output(server: &mut Server, argument: &str) -> Result<(), Str
             .find(|o| o.name == name)
             .ok_or_else(|| format!("no output named {name}"))?
             .wlr_output;
-        if !oxide_headless_remove_output(output) {
+        if !crate::output::headless_remove(output) {
             return Err(format!("{name} is not a headless output"));
         }
         return Ok(());

@@ -1,6 +1,6 @@
 //! In-compositor PNG/JPEG wallpaper decoding and wlroots scene-buffer updates.
 
-use crate::ffi::{oxide_scene_add_wallpaper, oxide_scene_wallpaper_destroy};
+use crate::scene;
 use crate::state::Server;
 use image::imageops::FilterType;
 use std::env;
@@ -36,18 +36,8 @@ unsafe fn create_node(
     width: i32,
     height: i32,
     pixels: &[u8],
-) -> Result<*mut std::ffi::c_void, String> {
-    let node = oxide_scene_add_wallpaper(
-        server.tree_bg_fallback,
-        x,
-        y,
-        width,
-        height,
-        width,
-        height,
-        pixels.as_ptr(),
-        width as usize * 4,
-    );
+) -> Result<*mut crate::wlr::wlr_scene_buffer, String> {
+    let node = crate::scene::add_image(server.tree_bg_fallback, x, y, width, height, pixels);
     if node.is_null() {
         Err("wlroots could not create the wallpaper scene buffer".into())
     } else {
@@ -62,9 +52,9 @@ pub(crate) unsafe fn set(server: &mut Server, requested: Option<&str>) -> Result
     if requested.is_none() {
         for output in &mut server.outputs {
             if !output.wallpaper.is_null() {
-                oxide_scene_wallpaper_destroy(output.wallpaper);
+                scene::destroy_image(output.wallpaper);
                 output.wallpaper = ptr::null_mut();
-                crate::ffi::oxide_output_schedule_frame(output.wlr_output);
+                crate::wlr::wlr_output_schedule_frame(output.wlr_output);
             }
         }
         server.config.wallpaper = None;
@@ -83,10 +73,10 @@ pub(crate) unsafe fn set(server: &mut Server, requested: Option<&str>) -> Result
         let new_node = create_node(server, output.x, output.y, output.w, output.h, pixels)?;
         let output = &mut server.outputs[index];
         if !output.wallpaper.is_null() {
-            oxide_scene_wallpaper_destroy(output.wallpaper);
+            scene::destroy_image(output.wallpaper);
         }
         output.wallpaper = new_node;
-        crate::ffi::oxide_output_schedule_frame(output.wlr_output);
+        crate::wlr::wlr_output_schedule_frame(output.wlr_output);
     }
     server.config.wallpaper = Some(requested.to_string());
     eprintln!("0xin: wallpaper = {}", path.display());
@@ -100,7 +90,7 @@ pub(crate) unsafe fn create_for_output(
     y: i32,
     width: i32,
     height: i32,
-) -> *mut std::ffi::c_void {
+) -> *mut crate::wlr::wlr_scene_buffer {
     let Some(requested) = server.config.wallpaper.as_deref() else {
         return ptr::null_mut();
     };

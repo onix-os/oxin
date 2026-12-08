@@ -1,10 +1,10 @@
 //! Secure ext-session-lock-v1 lifecycle and scene/input isolation.
 
 use crate::ffi::{
-    oxide_cursor_set_locked, oxide_output_schedule_frame, oxide_scene_add_rect,
-    oxide_scene_rect_destroy, oxide_scene_tree_set_enabled, oxide_scene_tree_set_position,
+    oxide_cursor_set_locked, oxide_scene_tree_set_enabled, oxide_scene_tree_set_position,
 };
 use crate::keybindings::focus_index;
+use crate::scene;
 use crate::state::{LockSurface, Server};
 use crate::tiling::active_workspace;
 use crate::{wl, wlr};
@@ -20,16 +20,13 @@ pub(crate) unsafe fn setup(display: *mut wlr::wl_display, userdata: *mut c_void)
 pub(crate) unsafe fn ensure_output_fallback(server: &mut Server, index: usize) {
     let output = &mut server.outputs[index];
     if output.lock_fallback.is_null() {
-        output.lock_fallback = oxide_scene_add_rect(
+        output.lock_fallback = scene::add_rect(
             server.tree_session_lock,
             output.x,
             output.y,
             output.w,
             output.h,
-            0.0,
-            0.0,
-            0.0,
-            1.0,
+            [0.0, 0.0, 0.0, 1.0],
         );
     }
 }
@@ -40,7 +37,7 @@ unsafe fn cover_all_outputs(server: &mut Server) {
         ensure_output_fallback(server, index);
     }
     for output in &server.outputs {
-        oxide_output_schedule_frame(output.wlr_output);
+        wlr::wlr_output_schedule_frame(output.wlr_output);
     }
 }
 
@@ -63,10 +60,10 @@ unsafe fn force_portrait(server: &mut Server) {
 unsafe fn clear_fallbacks(server: &mut Server) {
     for output in &mut server.outputs {
         if !output.lock_fallback.is_null() {
-            oxide_scene_rect_destroy(output.lock_fallback);
+            scene::destroy_rect(output.lock_fallback);
             output.lock_fallback = ptr::null_mut();
         }
-        oxide_output_schedule_frame(output.wlr_output);
+        wlr::wlr_output_schedule_frame(output.wlr_output);
     }
 }
 

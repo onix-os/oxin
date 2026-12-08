@@ -65,97 +65,11 @@ void oxide_virtual_keyboard_setup(struct wl_display *display,
         struct wlr_seat *seat, oxide_key_callback key_callback,
         void *key_userdata);
 
-// --- listener glue ---------------------------------------------------------
-struct oxide_listener *oxide_backend_add_new_output(
-        struct wlr_backend *backend, oxide_callback callback, void *userdata);
-struct oxide_listener *oxide_output_add_frame(
-        struct wlr_output *output, oxide_callback callback, void *userdata);
-// Fires when an output is destroyed (unplug, or VT-switch seat disable).
-struct oxide_listener *oxide_output_add_destroy(
-        struct wlr_output *output, oxide_callback callback, void *userdata);
 
-// --- output / scene helpers ------------------------------------------------
-// Enable the output (owns the wlr_output_state init/commit/finish dance),
-// applying `scale` (1.0 if the config doesn't set one).
-void oxide_output_enable(struct wlr_output *output, float scale);
-// The connector name (e.g. "eDP-1", "HDMI-A-1"), for matching against a
-// `monitor = NAME, ...` config entry.
-const char *oxide_output_name(struct wlr_output *output);
-// Add an output to the headless backend inside `backend` (false if there is
-// none), or destroy a headless output (false if it is not one). For testing
-// monitor hotplug with `0xinctl headless-output`.
-bool oxide_headless_add_output(struct wlr_backend *backend, int width,
-        int height);
-bool oxide_headless_remove_output(struct wlr_output *output);
-// Give the backend a headless child if it has none, so headless outputs can
-// be added next to real (DRM) or nested ones: a virtual monitor that only a
-// remote viewer sees. Before the renderer is made. True if one was added.
-bool oxide_headless_ensure(struct wlr_backend *backend,
-        struct wl_event_loop *loop);
 
-// Create an ordered child tree directly under the scene root. Rust calls this
-// once per z-layer at startup (bg_fallback, layer_bg, layer_bottom, normal,
-// layer_top, layer_overlay); creation order is paint order (later = on top).
-struct wlr_scene_tree *oxide_scene_add_layer_tree(struct wlr_scene *scene);
-// Add a solid-color background rectangle, sized to `output`, positioned at the
-// output's (x, y) in the layout so multiple outputs don't overlap at the
-// origin, under `tree` (the bg_fallback layer). Returns the rect so Rust can
-// destroy it when the output goes away.
-struct wlr_scene_rect *oxide_scene_add_output_background(struct wlr_scene_tree *tree,
-        struct wlr_output *output, int x, int y, float r, float g, float b);
-struct wlr_scene_rect *oxide_scene_add_rect(struct wlr_scene_tree *tree,
-        int x, int y, int width, int height, float r, float g, float b,
-        float a);
-// Destroy a background rect created above.
-void oxide_scene_rect_destroy(struct wlr_scene_rect *rect);
-// Enable/disable a background rect (toggle to force a full-output repaint).
-void oxide_scene_rect_set_enabled(struct wlr_scene_rect *rect, bool enabled);
-void oxide_scene_rect_set_position(struct wlr_scene_rect *rect, int x, int y);
-// Recolour a rect in place (a background whose colour a config reload changed).
-void oxide_scene_rect_set_color(struct wlr_scene_rect *rect, float r, float g,
-        float b, float a);
-// A CPU-memory wlr_buffer of `width` x `height` pixels, zero-filled, its
-// pixels at `*pixels` (`stride` bytes per row, at least width * 4): RGBA8888
-// in memory order (DRM_FORMAT_ABGR8888), premultiplied alpha. The caller
-// holds the one reference — wlr_buffer_drop it once something else (a scene
-// buffer) has taken its own lock. NULL on bad sizes or allocation failure.
-struct wlr_buffer *oxide_pixel_buffer_create(int width, int height,
-        size_t stride, uint8_t **pixels);
-// Copy an RGBA8888 pixel image into an owned wlroots buffer and add it to the
-// scene. The buffer may be a different size from its logical destination.
-void *oxide_scene_add_wallpaper(struct wlr_scene_tree *tree, int x, int y,
-        int buffer_width, int buffer_height, int dest_width, int dest_height,
-        const uint8_t *pixels, size_t stride);
-void oxide_scene_wallpaper_destroy(void *wallpaper);
-// Read an output's layout box (position + pixel size) for per-output tiling.
-void oxide_output_layout_get_box(struct wlr_output_layout *layout,
-        struct wlr_output *output, int *x, int *y, int *width, int *height);
-// The output currently under the cursor (NULL if none).
-struct wlr_output *oxide_output_at_cursor(struct wlr_cursor *cursor,
-        struct wlr_output_layout *layout);
-// Render + present one frame for this scene output (owns the timespec/clock).
-void oxide_scene_output_render(struct wlr_scene_output *scene_output);
-// Tell the clients on this output their frame was shown, so they draw the
-// next (0xin's own renderer presents the frame itself, then calls this).
-void oxide_scene_output_frame_done(struct wlr_scene_output *scene_output);
 // Called with the buffer when `buffer` is destroyed (the own renderer's
 // texture cache drops its texture then).
 struct wlr_buffer;
-struct oxide_listener *oxide_buffer_add_destroy(struct wlr_buffer *buffer,
-        oxide_callback callback, void *userdata);
-// Request a `frame` event once the output is ready (kicks the first paint).
-void oxide_output_schedule_frame(struct wlr_output *output);
-// Enable/disable the output's physical power state (DPMS on/off) — owns the
-// wlr_output_state commit dance, same shape as oxide_output_enable but
-// without touching mode/scale.
-void oxide_output_set_powered(struct wlr_output *output, bool enabled);
-// Rotate/flip the output. `transform` is a raw WL_OUTPUT_TRANSFORM_* value
-// (0=normal, 1=90, 2=180, 3=270, 4-7=flipped variants) rather than the
-// wayland enum, so Rust can pass a plain u32 without binding it. Owns the
-// wlr_output_state commit dance, same shape as oxide_output_set_powered.
-void oxide_output_set_transform(struct wlr_output *output, uint32_t transform);
-// Resize a rect created above (e.g. the per-output background) in place.
-void oxide_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height);
 
 // --- xdg-shell (app windows) ----------------------------------------------
 struct oxide_listener *oxide_xdg_shell_add_new_toplevel(
@@ -278,7 +192,6 @@ void oxide_focus_toplevel(struct wlr_seat *seat,
         struct wlr_xdg_toplevel *toplevel);
 // The toplevel's root wlr_surface (for matching a clicked surface to a window).
 struct wlr_surface *oxide_xdg_toplevel_surface(struct wlr_xdg_toplevel *toplevel);
-void oxide_output_get_size(struct wlr_output *output, int *width, int *height);
 
 // --- layer-shell (bars, panels, wallpaper) ----------------------------------
 //
@@ -402,18 +315,5 @@ void oxide_cursor_set_focus_follows_mouse(struct wlr_cursor *cursor, bool on);
 // restore the configured gesture mask when unlocked.
 void oxide_cursor_set_locked(struct wlr_cursor *cursor, bool locked);
 
-// Window border (shim/border.c): a `width`-pixel frame in color r,g,b just
-// outside `xdg_toplevel`'s window box, its corners rounded by `radius` to
-// follow the window's own (pass 0 when the window's corners aren't masked).
-// Hidden when `width` is 0 or the window is unmapped. Built lazily in
-// `*border_inout` (an opaque `void*`, NULL initially; free it with
-// oxide_border_destroy on window destroy) and cheap to call again when
-// nothing changed. Call whenever the window commits, is shown, or changes
-// focus.
-void oxide_toplevel_update_border(struct wlr_scene_tree *scene_tree,
-        struct wlr_xdg_toplevel *xdg_toplevel, int width, int radius,
-        float r, float g, float b, void **border_inout);
-// Free a window's border and its scene nodes (a no-op if NULL).
-void oxide_border_destroy(void *border_ptr);
 
 #endif // OXIN_SHIM_H

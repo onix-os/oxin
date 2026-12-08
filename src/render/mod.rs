@@ -13,11 +13,8 @@ mod gl;
 
 use std::collections::HashMap;
 use std::os::raw::c_void;
+use std::ptr;
 
-use crate::ffi::{
-    oxide_buffer_add_destroy, oxide_listener_remove, oxide_scene_output_frame_done,
-    oxide_scene_output_render, ShimListener,
-};
 use crate::state::Server;
 use crate::wlr;
 
@@ -27,7 +24,7 @@ pub(crate) struct OwnRenderer {
     enabled: bool,
     failed: bool,
     programs: Option<gl::Programs>,
-    textures: HashMap<usize, (*mut wlr::wlr_texture, *mut ShimListener)>,
+    textures: HashMap<usize, (*mut wlr::wlr_texture, *mut crate::wl::Listener)>,
 }
 
 impl OwnRenderer {
@@ -103,8 +100,11 @@ impl OwnRenderer {
             renderer: self,
             buffer: buffer as usize,
         }));
-        let listener =
-            oxide_buffer_add_destroy(buffer, handle_buffer_destroy, token as *mut c_void);
+        let listener = crate::wl::listen(
+            &mut (*buffer).events.destroy,
+            handle_buffer_destroy,
+            token as *mut c_void,
+        );
         self.textures.insert(buffer as usize, (texture, listener));
         texture
     }
@@ -123,7 +123,7 @@ unsafe extern "C" fn handle_buffer_destroy(userdata: *mut c_void, _data: *mut c_
         wlr::wlr_texture_destroy(texture);
         // wlroots requires the destroy listeners gone before it frees the
         // buffer; removing ourselves while the signal runs is allowed.
-        oxide_listener_remove(listener);
+        crate::wl::remove(listener);
     }
 }
 
@@ -146,13 +146,28 @@ unsafe fn shows_fullscreen(server: &Server, scene_output: *mut wlr::wlr_scene_ou
 /// Draw and present one frame on `scene_output`, then tell its clients.
 pub(crate) unsafe fn render_output(server: &mut Server, scene_output: *mut wlr::wlr_scene_output) {
     if !server.own_render.active() || shows_fullscreen(server, scene_output) {
-        oxide_scene_output_render(scene_output);
+        wlroots_render(scene_output);
         return;
     }
     if wlr::wlr_scene_output_needs_frame(scene_output) && !frame::draw(server, scene_output) {
-        // Let wlroots have a go at this frame; it sends the frame events.
-        oxide_scene_output_render(scene_output);
+        // Let wlroots have a go at this frame.
+        wlroots_render(scene_output);
         return;
     }
-    oxide_scene_output_frame_done(scene_output);
+    frame_done(scene_output);
+}
+
+/// Let wlroots draw and present the frame (damage-tracked), then tell the
+/// clients.
+unsafe fn wlroots_render(scene_output: *mut wlr::wlr_scene_output) {
+    wlr::wlr_scene_output_commit(scene_output, ptr::null());
+    frame_done(scene_output);
+}
+
+/// Tell the clients on `scene_output` their frame was shown, so they can
+/// draw the next.
+unsafe fn frame_done(scene_output: *mut wlr::wlr_scene_output) {
+    let mut now = std::mem::MaybeUninit::<wlr::timespec>::zeroed();
+    wlr::clock_gettime(wlr::CLOCK_MONOTONIC as _, now.as_mut_ptr());
+    wlr::wlr_scene_output_send_frame_done(scene_output, now.as_mut_ptr());
 }

@@ -3,6 +3,7 @@
 use crate::config::{Action, Direction, MOD_ALT, MOD_CTRL, MOD_MASK};
 use crate::ffi::*;
 use crate::layout::tree_resize;
+use crate::scene;
 use crate::state::*;
 use crate::tiling::{active_output, active_workspace, refresh, spatial_neighbor, tiled_position};
 use crate::toplevel::{clamp_floating, set_floating, set_fullscreen, set_solo};
@@ -104,11 +105,7 @@ pub(crate) unsafe fn set_keyboard_visible(server: &mut Server, visible: bool) {
                 } else {
                     10
                 };
-            oxide_scene_rect_set_position(
-                output.gesture_handle,
-                output.x + (output.w - 120) / 2,
-                y,
-            );
+            scene::set_rect_position(output.gesture_handle, output.x + (output.w - 120) / 2, y);
         }
     }
 }

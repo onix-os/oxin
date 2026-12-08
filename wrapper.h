@@ -11,6 +11,8 @@
 #include <xkbcommon/xkbcommon.h>     // xkb_keysym_from_name
 #include <wlr/backend/session.h>     // wlr_session (VT switching)
 #include <wlr/backend.h>             // wlr_backend_autocreate/start/destroy
+#include <wlr/backend/headless.h>    // headless outputs (`0xinctl headless-output`)
+#include <wlr/backend/multi.h>       // finding the headless backend among others
 #include <wlr/render/allocator.h>    // wlr_allocator_autocreate
 #include <wlr/render/wlr_renderer.h> // wlr_renderer_autocreate, init_wl_display
 #include <wlr/types/wlr_compositor.h>     // wlr_compositor_create
@@ -49,5 +51,6 @@
 #include <wlr/render/swapchain.h>    // wlr_swapchain_acquire
 #include <wlr/render/wlr_texture.h>  // wlr_texture_destroy
 #include <wlr/types/wlr_buffer.h>    // wlr_client_buffer_get, wlr_buffer_unlock
+#include <wlr/interfaces/wlr_buffer.h> // wlr_buffer_impl: pixels drawn on the CPU
 #include <wlr/types/wlr_damage_ring.h> // wlr_damage_ring_rotate_buffer
 #include <wlr/version.h>             // WLR_VERSION_STR

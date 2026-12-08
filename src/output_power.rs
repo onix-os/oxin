@@ -2,11 +2,10 @@
 //!
 //! wlroots implements the whole wire protocol server-side and just signals us
 //! with `set_mode` (which output, on/off) — we only apply it via
-//! `oxide_output_set_powered` and, when turning an output back on, force a
+//! `output::set_powered` and, when turning an output back on, force a
 //! full repaint the same way VT-resume already does (a disabled output's
 //! scene doesn't repaint idle windows on its own).
 
-use crate::ffi::{oxide_output_schedule_frame, oxide_output_set_powered};
 use crate::state::{Server, REPAINT_FRAMES};
 use crate::{wl, wlr};
 use std::os::raw::c_void;
@@ -28,12 +27,12 @@ unsafe extern "C" fn handle_set_mode(userdata: *mut c_void, data: *mut c_void) {
         return;
     };
 
-    oxide_output_set_powered(output, on);
+    crate::output::set_powered(output, on);
     if on {
         // Mirrors the VT-resume path (src/output.rs): a re-enabled output's
         // damage-tracked scene won't re-present idle windows on its own.
         server.outputs[index].repaint_frames = REPAINT_FRAMES;
-        oxide_output_schedule_frame(output);
+        wlr::wlr_output_schedule_frame(output);
     }
     eprintln!(
         "0xin: output {} powered {}",

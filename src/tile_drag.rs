@@ -8,11 +8,9 @@
 use std::ptr;
 
 use crate::config::{Direction, TileDrag};
-use crate::ffi::{
-    oxide_focus_toplevel, oxide_scene_add_rect, oxide_scene_rect_set_enabled,
-    oxide_scene_rect_set_position, oxide_scene_rect_set_size,
-};
+use crate::ffi::oxide_focus_toplevel;
 use crate::layout::{tree_rects, tree_remove, tree_split_leaf, Node};
+use crate::scene;
 use crate::state::{GrabMode, Server, Toplevel};
 use crate::tiling::{
     active_output, refresh, tiled_position, tiled_windows, tree_track, workspace_of,
@@ -196,8 +194,8 @@ pub(crate) unsafe fn start(server: &mut Server, tl: *mut Toplevel) -> bool {
     let (r, g, b) = server.config.border_color_focused;
     let a = PREVIEW_ALPHA;
     // Scene colours are premultiplied.
-    let preview = oxide_scene_add_rect(server.tree_floating, 0, 0, 1, 1, r * a, g * a, b * a, a);
-    oxide_scene_rect_set_enabled(preview, false);
+    let preview = scene::add_rect(server.tree_floating, 0, 0, 1, 1, [r * a, g * a, b * a, a]);
+    scene::set_rect_enabled(preview, false);
     server.drag_preview = preview;
     server.grab = GrabMode::TileMove;
     server.grab_tl = tl;
@@ -212,11 +210,11 @@ pub(crate) unsafe fn motion(server: &mut Server, x: f64, y: f64) {
     }
     match target_at(server, server.grab_tl, x, y) {
         Some((_, (px, py, pw, ph))) => {
-            oxide_scene_rect_set_position(preview, px, py);
-            oxide_scene_rect_set_size(preview, pw, ph);
-            oxide_scene_rect_set_enabled(preview, true);
+            scene::set_rect_position(preview, px, py);
+            scene::set_rect_size(preview, pw, ph);
+            scene::set_rect_enabled(preview, true);
         }
-        None => oxide_scene_rect_set_enabled(preview, false),
+        None => scene::set_rect_enabled(preview, false),
     }
 }
 
@@ -319,7 +317,7 @@ unsafe fn trade_places(server: &mut Server, a: *mut Toplevel, b: *mut Toplevel) 
 /// Destroy the preview box, if a drag has one. Part of `input::end_grab`.
 pub(crate) unsafe fn drop_preview(server: &mut Server) {
     if !server.drag_preview.is_null() {
-        crate::ffi::oxide_scene_rect_destroy(server.drag_preview);
+        crate::scene::destroy_rect(server.drag_preview);
         server.drag_preview = ptr::null_mut();
     }
 }

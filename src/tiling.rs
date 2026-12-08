@@ -6,6 +6,7 @@
 use crate::config::Direction;
 use crate::ffi::*;
 use crate::layout::{tree_insert_at, tree_leaf_count, tree_rects, tree_remove};
+use crate::scene;
 use crate::state::*;
 use crate::wlr;
 
@@ -295,7 +296,7 @@ pub(crate) unsafe fn arrange_layers(server: &mut Server, output_idx: usize) {
         if reserved_bottom > 0 {
             oxide_cursor_set_keyboard_height(server.cursor, reserved_bottom);
             if !o.gesture_handle.is_null() {
-                oxide_scene_rect_set_position(
+                scene::set_rect_position(
                     o.gesture_handle,
                     o.x + (o.w - 120) / 2,
                     usable_bottom - 8,
@@ -308,7 +309,8 @@ pub(crate) unsafe fn arrange_layers(server: &mut Server, output_idx: usize) {
 /// The output the cursor is currently on (the target for new windows and
 /// workspace switches). Falls back to output 0 if the cursor is off all outputs.
 pub(crate) unsafe fn active_output(server: &Server) -> usize {
-    let out = oxide_output_at_cursor(server.cursor, server.output_layout);
+    let cursor = &*server.cursor;
+    let out = wlr::wlr_output_layout_output_at(server.output_layout, cursor.x, cursor.y);
     server
         .outputs
         .iter()

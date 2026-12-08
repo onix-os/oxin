@@ -394,15 +394,13 @@ pub(crate) unsafe fn apply_border(server: &Server, tl: *mut Toplevel) {
     } else {
         cfg.border_color_unfocused
     };
-    oxide_toplevel_update_border(
+    crate::border::update(
+        &mut (*tl).border,
         (*tl).scene_tree,
         (*tl).xdg_toplevel,
         width,
         radius,
-        r,
-        g,
-        b,
-        &mut (*tl).border,
+        (r, g, b),
     );
 }
 
@@ -674,7 +672,7 @@ unsafe extern "C" fn handle_destroy(userdata: *mut c_void, _data: *mut c_void) {
         oxide_listener_remove((*watch).new_subsurface_listener);
         drop(Box::from_raw(watch));
     }
-    oxide_border_destroy((*tl).border);
+    crate::border::destroy((*tl).border);
     (*tl).border = ptr::null_mut();
     // Before remove_window: the focus it hands on to the next window would
     // otherwise repaint this one's border as it goes. Not done at unmap — a

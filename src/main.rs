@@ -19,6 +19,7 @@ mod wlr {
     include!(concat!(env!("OUT_DIR"), "/wlr_bindings.rs"));
 }
 
+mod border;
 mod config;
 mod config_watch;
 mod control;
@@ -35,6 +36,7 @@ mod output_power;
 mod reload;
 mod remote_access;
 mod render;
+mod scene;
 mod scratchpad;
 mod session_lock;
 mod shortcuts_inhibit;
@@ -133,7 +135,7 @@ fn main() {
         // A headless backend next to the real one, with no outputs until
         // `0xinctl headless-output add` asks: a virtual monitor that only a
         // remote viewer sees. Added before the renderer, like sway does.
-        if oxide_headless_ensure(backend, event_loop) {
+        if output::headless_ensure(backend, event_loop) {
             eprintln!("0xin: headless backend ready for virtual outputs");
         }
 
@@ -179,19 +181,19 @@ fn main() {
         // Ordered z-layers for the scene: each is a direct child of the scene
         // root, and creation order is paint order (later = on top). Layer-shell
         // surfaces (bars, panels, wallpaper) slot in around our own content.
-        let tree_bg_fallback = oxide_scene_add_layer_tree(scene);
-        let tree_layer_bg = oxide_scene_add_layer_tree(scene);
-        let tree_layer_bottom = oxide_scene_add_layer_tree(scene);
-        let tree_normal = oxide_scene_add_layer_tree(scene);
+        let tree_bg_fallback = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        let tree_layer_bg = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        let tree_layer_bottom = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        let tree_normal = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         // Floating windows paint over tiled ones but under bars (layer top).
-        let tree_floating = oxide_scene_add_layer_tree(scene);
-        let tree_layer_top = oxide_scene_add_layer_tree(scene);
+        let tree_floating = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        let tree_layer_top = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         // Fullscreen windows paint over bars (layer top) but under overlay.
-        let tree_fullscreen = oxide_scene_add_layer_tree(scene);
-        let tree_layer_overlay = oxide_scene_add_layer_tree(scene);
+        let tree_fullscreen = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        let tree_layer_overlay = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         // Always last: compositor fallback + ext-session-lock surfaces must
         // cover applications and every shell layer while the session is locked.
-        let tree_session_lock = oxide_scene_add_layer_tree(scene);
+        let tree_session_lock = wlr::wlr_scene_tree_create(&mut (*scene).tree);
 
         // Cursor over the layout; the shim routes its events through scene
         // hit-testing to the seat. Pointer devices get attached in new_input.
@@ -295,7 +297,11 @@ fn main() {
         // asks for every key while focused (`oxin.action.pass_keys` is the
         // way back out).
         server.shortcuts_inhibit = shortcuts_inhibit::setup(display, server_ptr);
-        oxide_backend_add_new_output(backend, handle_new_output, server_ptr);
+        wl::listen(
+            &mut (*backend).events.new_output,
+            handle_new_output,
+            server_ptr,
+        );
         oxide_backend_add_new_input(backend, handle_new_input, server_ptr);
         // Keep Rust's focused-window bookkeeping in sync with focus the
         // pointer moves: clicks, taps, and (oxin.focus_follows_mouse) the

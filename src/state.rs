@@ -142,7 +142,7 @@ pub(crate) struct Server {
     pub(crate) grab_h: i32,
     /// The translucent box showing where a tile drag would drop (opaque —
     /// a `wlr_scene_rect`); null when no tile drag is under way.
-    pub(crate) drag_preview: *mut c_void,
+    pub(crate) drag_preview: *mut wlr::wlr_scene_rect,
     /// The edges a tile resize (`GrabMode::TileResize`) moves.
     pub(crate) tile_resize: TileResizeGrab,
     /// The window drawn with the focused border color: the one holding
@@ -293,16 +293,16 @@ pub(crate) struct Output {
     /// The workspace on screen here; it always belongs to this output.
     pub(crate) workspace: usize,
     /// Listeners + background node + frame context to tear down on destroy.
-    pub(crate) frame_listener: *mut ShimListener,
-    pub(crate) destroy_listener: *mut ShimListener,
-    pub(crate) background: *mut c_void,
+    pub(crate) frame_listener: *mut crate::wl::Listener,
+    pub(crate) destroy_listener: *mut crate::wl::Listener,
+    pub(crate) background: *mut wlr::wlr_scene_rect,
     /// Image scene-buffer above the solid fallback, or NULL.
-    pub(crate) wallpaper: *mut c_void,
+    pub(crate) wallpaper: *mut wlr::wlr_scene_buffer,
     /// Bottom gesture-handle rectangle, or NULL when the profile disables it.
-    pub(crate) gesture_handle: *mut c_void,
+    pub(crate) gesture_handle: *mut wlr::wlr_scene_rect,
     /// Opaque compositor-owned cover shown immediately while locked, including
     /// when the lock client has not mapped yet or has crashed.
-    pub(crate) lock_fallback: *mut c_void,
+    pub(crate) lock_fallback: *mut wlr::wlr_scene_rect,
     pub(crate) frame_ctx: *mut FrameCtx,
     /// Frames remaining to force a full repaint (after creation/VT resume). A
     /// `frame` event only fires once the output is actually presenting, so doing
@@ -363,9 +363,8 @@ pub(crate) struct Toplevel {
     /// `window_opacity` is reapplied on each of their commits too.
     pub(crate) subsurface_listener: *mut ShimListener,
     pub(crate) subsurface_watches: Vec<*mut SubsurfaceWatch>,
-    /// The window border (opaque — `struct oxide_border*`, see
-    /// shim/border.c). NULL until a border is first shown.
-    pub(crate) border: *mut c_void,
+    /// The window border (src/border.rs). Null until a border is first shown.
+    pub(crate) border: *mut crate::border::Border,
 }
 
 /// One subsurface this toplevel is watching for corner-radius masking: its

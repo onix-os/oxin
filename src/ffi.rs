@@ -40,94 +40,6 @@ extern "C" {
         key_callback: KeyCallback,
         key_userdata: *mut c_void,
     );
-    pub(crate) fn oxide_backend_add_new_output(
-        backend: *mut wlr::wlr_backend,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_output_add_frame(
-        output: *mut wlr::wlr_output,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_output_enable(output: *mut wlr::wlr_output, scale: f32);
-    pub(crate) fn oxide_output_name(output: *mut wlr::wlr_output) -> *const c_char;
-    pub(crate) fn oxide_headless_add_output(
-        backend: *mut wlr::wlr_backend,
-        width: i32,
-        height: i32,
-    ) -> bool;
-    pub(crate) fn oxide_headless_remove_output(output: *mut wlr::wlr_output) -> bool;
-    /// Add a headless child to the backend if it has none (true if added).
-    pub(crate) fn oxide_headless_ensure(
-        backend: *mut wlr::wlr_backend,
-        loop_: *mut wlr::wl_event_loop,
-    ) -> bool;
-    pub(crate) fn oxide_scene_add_layer_tree(
-        scene: *mut wlr::wlr_scene,
-    ) -> *mut wlr::wlr_scene_tree;
-    pub(crate) fn oxide_scene_add_output_background(
-        tree: *mut wlr::wlr_scene_tree,
-        output: *mut wlr::wlr_output,
-        x: i32,
-        y: i32,
-        r: f32,
-        g: f32,
-        b: f32,
-    ) -> *mut c_void; // the background rect (opaque to Rust)
-    pub(crate) fn oxide_scene_add_rect(
-        tree: *mut wlr::wlr_scene_tree,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-        r: f32,
-        g: f32,
-        b: f32,
-        a: f32,
-    ) -> *mut c_void;
-    pub(crate) fn oxide_scene_rect_destroy(rect: *mut c_void);
-    pub(crate) fn oxide_scene_rect_set_enabled(rect: *mut c_void, enabled: bool);
-    pub(crate) fn oxide_scene_rect_set_position(rect: *mut c_void, x: i32, y: i32);
-    pub(crate) fn oxide_scene_rect_set_color(rect: *mut c_void, r: f32, g: f32, b: f32, a: f32);
-    pub(crate) fn oxide_scene_rect_set_size(rect: *mut c_void, width: i32, height: i32);
-    pub(crate) fn oxide_scene_add_wallpaper(
-        tree: *mut wlr::wlr_scene_tree,
-        x: i32,
-        y: i32,
-        buffer_width: i32,
-        buffer_height: i32,
-        dest_width: i32,
-        dest_height: i32,
-        pixels: *const u8,
-        stride: usize,
-    ) -> *mut c_void;
-    pub(crate) fn oxide_scene_wallpaper_destroy(wallpaper: *mut c_void);
-    pub(crate) fn oxide_output_add_destroy(
-        output: *mut wlr::wlr_output,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_output_layout_get_box(
-        layout: *mut wlr::wlr_output_layout,
-        output: *mut wlr::wlr_output,
-        x: *mut i32,
-        y: *mut i32,
-        width: *mut i32,
-        height: *mut i32,
-    );
-    pub(crate) fn oxide_output_at_cursor(
-        cursor: *mut wlr::wlr_cursor,
-        layout: *mut wlr::wlr_output_layout,
-    ) -> *mut wlr::wlr_output;
-    pub(crate) fn oxide_scene_output_render(scene_output: *mut wlr::wlr_scene_output);
-    pub(crate) fn oxide_scene_output_frame_done(scene_output: *mut wlr::wlr_scene_output);
-    pub(crate) fn oxide_buffer_add_destroy(
-        buffer: *mut wlr::wlr_buffer,
-        callback: ShimCallback,
-        userdata: *mut c_void,
-    ) -> *mut ShimListener;
-    pub(crate) fn oxide_output_schedule_frame(output: *mut wlr::wlr_output);
     pub(crate) fn oxide_xdg_shell_add_new_toplevel(
         shell: *mut wlr::wlr_xdg_shell,
         callback: ShimCallback,
@@ -334,34 +246,6 @@ extern "C" {
         userdata: *mut c_void,
     ) -> *mut ShimListener;
 
-    // xdg-decoration: force server-side mode so clients skip drawing their
-    // own title bar. The decoration object stays opaque `*mut c_void`, same
-    // treatment as the layer-shell surface above.
-
-    // wlr-output-power-management-unstable-v1: wlroots owns the wire
-    // protocol; we only react to `set_mode` and apply it via
-    // oxide_output_set_powered.
-    // `event` is the set_mode signal's data (opaque — never reached through
-    // an allowlisted function signature, so bindgen never sees its type).
-    pub(crate) fn oxide_output_set_powered(output: *mut wlr::wlr_output, enabled: bool);
-    // `transform` is a raw WL_OUTPUT_TRANSFORM_* value (0=normal, 1=90,
-    // 2=180, 3=270, 4-7=flipped variants) rather than the wayland enum, so we
-    // don't need to bindgen it.
-    pub(crate) fn oxide_output_set_transform(output: *mut wlr::wlr_output, transform: u32);
-
-    // Window borders (shim/border.c): a frame just outside the window box,
-    // following its rounded corners. Lazily built in `*border_inout`.
-    pub(crate) fn oxide_toplevel_update_border(
-        scene_tree: *mut wlr::wlr_scene_tree,
-        xdg_toplevel: *mut wlr::wlr_xdg_toplevel,
-        width: i32,
-        radius: i32,
-        r: f32,
-        g: f32,
-        b: f32,
-        border_inout: *mut *mut c_void,
-    );
-    pub(crate) fn oxide_border_destroy(border: *mut c_void);
     /// Fires on every keyboard focus change, whatever moved it; `data` is
     /// the wlroots event (`oxide_keyboard_focus_change_new_surface`).
     pub(crate) fn oxide_seat_add_keyboard_focus_change(

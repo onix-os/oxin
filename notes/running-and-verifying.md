@@ -57,8 +57,8 @@
   workspace within that output's box. New outputs grab the lowest free workspace.
 - `switch_workspace` acts on `focused_output`; if the target is already on another
   monitor the two outputs *swap* workspaces (so no workspace shows on two monitors).
-- Each output's background rect is positioned at its layout origin (the shim's
-  `oxide_scene_add_output_background` now takes x,y) — without this a second
+- Each output's background rect is positioned at its layout origin
+  (`scene::add_rect` at the output's x,y) — without this a second
   output's background sits at 0,0 and its window renders black.
 - Verify nested with two outputs: the Wayland backend honors `WLR_WL_OUTPUTS=2`,
   opening two host windows.
