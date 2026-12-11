@@ -307,13 +307,28 @@ unsafe fn cancel_hold_timer(point: *mut Point) {
 
 /// Cancel everything `client` is being sent: a Wayland touch cancel ends
 /// the client's whole sequence, not one finger.
+///
+/// The client may be gone: a touch keeps its `wlr_seat_client`, and wlroots
+/// frees that when the app disconnects (it closed or crashed under a finger).
+/// Telling it would read freed memory, so only our points go then.
 unsafe fn cancel_client(p: *mut Pointer, client: *mut wlr::wlr_seat_client) {
-    wlr::wlr_seat_touch_notify_cancel((*p).seat, client);
+    if client_alive((*p).seat, client) {
+        wlr::wlr_seat_touch_notify_cancel((*p).seat, client);
+    }
     for point in (*p).touch.points.clone() {
         if (*point).client == client {
             drop_point(p, point);
         }
     }
+}
+
+/// Whether `client` is still one of the seat's clients. Pointers are only
+/// compared, never followed: a freed one is just absent. (A new client that
+/// landed at the same address would count as alive, and get a cancel it can
+/// shrug off — harmless.)
+unsafe fn client_alive(seat: *mut wlr::wlr_seat, client: *mut wlr::wlr_seat_client) -> bool {
+    let link = std::mem::offset_of!(wlr::wlr_seat_client, link);
+    wl::items::<wlr::wlr_seat_client>(&mut (*seat).clients, link).contains(&client)
 }
 
 /// End every touch in progress (the screen locked): clients are told, held
@@ -454,15 +469,23 @@ unsafe fn pending_begin(
 
 /// The pending pair is the compositor's: cancel the first finger for its
 /// client, drop the held second (never sent), track both as a gesture.
+///
+/// Either half may be gone already: when one finger of the pair lifts, its
+/// point is dropped and nulled here, but the pair stays pending until both
+/// are up, so a third finger can still arrive and promote it.
 unsafe fn promote_to_active(p: *mut Pointer) {
     let first = (*p).touch.pending_first;
     let second = (*p).touch.pending_second;
-    if (*first).client.is_null() {
-        drop_point(p, first);
-    } else {
-        cancel_client(p, (*first).client);
+    if !first.is_null() {
+        if (*first).client.is_null() {
+            drop_point(p, first);
+        } else {
+            cancel_client(p, (*first).client);
+        }
     }
-    drop_point(p, second);
+    if !second.is_null() {
+        drop_point(p, second);
+    }
     let touch = &mut (*p).touch;
     touch.pending_first = ptr::null_mut();
     touch.pending_second = ptr::null_mut();
