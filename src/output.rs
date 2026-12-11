@@ -210,6 +210,20 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
     let Some(pos) = server.outputs.iter().position(|o| o.wlr_output == output) else {
         return;
     };
+    // Its bars and wallpaper go with it. A layer surface belongs to one
+    // output for life, and the protocol's `closed` is for exactly this: the
+    // client makes a new one for whichever output it wants next. Kept, they
+    // would hold a pointer to this output, which a monitor plugged in later
+    // can be given again. Each one's destroy handler untracks it.
+    let closing: Vec<*mut LayerSurface> = server
+        .layers
+        .iter()
+        .copied()
+        .filter(|&l| (*l).wlr_output == output)
+        .collect();
+    for l in closing {
+        wlr::wlr_layer_surface_v1_destroy((*l).wlr_layer_surface);
+    }
     workspaces::output_disconnecting(server, pos);
     let o = &server.outputs[pos];
     // Remove the frame listener first (so no more frame callbacks), then it's
