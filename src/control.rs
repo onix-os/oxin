@@ -1,9 +1,12 @@
-//! Tiny line-based local control socket used by the bundled `0xinctl`.
+//! Tiny line-based local control socket used by the bundled `0xinctl`:
+//! query the compositor (`workspaces`, `windows`) and drive it (`dispatch`
+//! any built-in action by its `oxin.action` name) from a script.
 
-use crate::state::Server;
+use crate::state::{Server, Toplevel};
 use crate::wallpaper;
 use crate::wlr;
 use std::env;
+use std::ffi::CStr;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
@@ -78,6 +81,10 @@ unsafe fn dispatch(server: &mut Server, request: &str) -> String {
     if request == "workspaces" {
         return query_workspaces(server);
     }
+    // Read-only too, like `workspaces`.
+    if request == "windows" {
+        return query_windows(server);
+    }
     // Read-only, and exempt from the lock check for the same reason
     // `workspaces` is: it only reports. Worth having at all because a config
     // that failed to load leaves a *working* compositor on defaults, which is
@@ -95,6 +102,20 @@ unsafe fn dispatch(server: &mut Server, request: &str) -> String {
     if request == "quit" {
         wlr::wl_display_terminate(server.display);
         return "ok\n".into();
+    }
+    // Any built-in action, by the name a config gives it: what a key bound
+    // to it would do, from a script.
+    if let Some(text) = request
+        .strip_prefix("dispatch")
+        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
+        return match crate::config::names::parse_action(text) {
+            Ok(action) => {
+                crate::keybindings::dispatch_action(server, action);
+                "ok\n".into()
+            }
+            Err(error) => format!("error {error}\n"),
+        };
     }
     if let Some(argument) = request.strip_prefix("headless-output ") {
         return match headless_output(server, argument) {
@@ -124,7 +145,8 @@ unsafe fn dispatch(server: &mut Server, request: &str) -> String {
         };
     }
     let Some(argument) = request.strip_prefix("wallpaper ") else {
-        return "error expected `quit`, `config-error`, `reload`, `wallpaper PATH`, \
+        return "error expected `quit`, `config-error`, `workspaces`, `windows`, \
+                `dispatch ACTION [ARGUMENT]`, `reload`, `wallpaper PATH`, \
                 `wallpaper clear`, `rotate NAME normal|90|180|270`, `scratchpad NAME`, \
                 or `headless-output add WxH|remove NAME`\n"
             .into();
@@ -171,6 +193,65 @@ unsafe fn query_workspaces(server: &Server) -> String {
         ));
     }
     out
+}
+
+/// One `window WORKSPACE STATE FOCUS APP_ID TITLE` line per window: by
+/// workspace number, each in its workspace's order, then hidden scratchpads.
+///
+/// - WORKSPACE: 1-based, or `-` for a hidden scratchpad (on no workspace).
+/// - STATE: `tiled`, `floating`, `fullscreen`, or `hidden` (a scratchpad).
+/// - FOCUS: `focused` for the one window with keyboard focus, else
+///   `unfocused`.
+/// - APP_ID: `-` when the app set none; any whitespace in it becomes `_`, so
+///   it is always one word.
+/// - TITLE: the rest of the line, possibly empty or with spaces; line breaks
+///   in it become spaces.
+///
+/// So `awk '$5 == "firefox" {print $2}'` finds Firefox's workspace.
+unsafe fn query_windows(server: &Server) -> String {
+    let mut out = String::from("ok\n");
+    for (id, workspace) in server.workspaces.iter() {
+        for &tl in &workspace.windows {
+            out.push_str(&window_line(server, tl, Some(id)));
+        }
+    }
+    for &tl in &server.scratchpad_hidden {
+        out.push_str(&window_line(server, tl, None));
+    }
+    out
+}
+
+unsafe fn window_line(server: &Server, tl: *mut Toplevel, workspace: Option<usize>) -> String {
+    let text = |p: *const std::os::raw::c_char| {
+        if p.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(p).to_string_lossy().into_owned()
+        }
+    };
+    let workspace = workspace.map_or("-".to_string(), |id| (id + 1).to_string());
+    let state = if workspace == "-" {
+        "hidden"
+    } else if (*tl).fullscreen {
+        "fullscreen"
+    } else if (*tl).floating {
+        "floating"
+    } else {
+        "tiled"
+    };
+    let focus = if server.focused_tl == tl {
+        "focused"
+    } else {
+        "unfocused"
+    };
+    let app_id = text(crate::xdg_shell::app_id((*tl).xdg_toplevel));
+    let app_id = if app_id.is_empty() {
+        "-".to_string()
+    } else {
+        app_id.replace(char::is_whitespace, "_")
+    };
+    let title = text(crate::xdg_shell::title((*tl).xdg_toplevel)).replace(['\n', '\r'], " ");
+    format!("window {workspace} {state} {focus} {app_id} {title}\n")
 }
 
 /// `headless-output add WxH` / `headless-output remove NAME`: plug and unplug

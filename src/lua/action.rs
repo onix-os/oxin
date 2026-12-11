@@ -9,38 +9,8 @@
 
 use luna::{Callback, CallbackReturn, Context, Error, IntoValue, Table, UserData, Value};
 
+use crate::config::names::{action_names, direction, workspace_number, PLAIN_ACTIONS};
 use crate::config::{Action, Direction};
-
-/// Actions that take no argument, as they are written in a config.
-const PLAIN: &[(&str, Action)] = &[
-    ("close", Action::Close),
-    ("quit", Action::Quit),
-    ("fullscreen", Action::Fullscreen),
-    ("solo", Action::ToggleSolo),
-    ("float", Action::ToggleFloating),
-    ("focus_next", Action::FocusNext),
-    ("focus_prev", Action::FocusPrev),
-    ("workspace_next", Action::WorkspaceNext),
-    ("workspace_prev", Action::WorkspacePrevious),
-    ("move_to_workspace_next", Action::MoveToWorkspaceNext),
-    ("move_to_workspace_prev", Action::MoveToWorkspacePrevious),
-    ("keyboard_show", Action::KeyboardShow),
-    ("keyboard_hide", Action::KeyboardHide),
-    ("keyboard_toggle", Action::KeyboardToggle),
-    ("reload", Action::Reload),
-    ("pass_keys", Action::PassKeys),
-];
-
-/// The ones that take an argument, for the error message.
-const WITH_ARG: &[&str] = &[
-    "spawn",
-    "scratchpad",
-    "focus",
-    "move",
-    "resize",
-    "workspace",
-    "move_to_workspace",
-];
 
 /// Wrap an `Action` as a Lua value.
 pub(crate) fn wrap<'gc>(ctx: Context<'gc>, action: Action) -> Value<'gc> {
@@ -59,7 +29,7 @@ pub(crate) fn unwrap(value: Value<'_>) -> Option<Action> {
 pub(crate) fn build<'gc>(ctx: Context<'gc>) -> Result<Table<'gc>, Error<'gc>> {
     let action = Table::new(&ctx);
 
-    for (name, act) in PLAIN {
+    for (name, act) in PLAIN_ACTIONS {
         action.set_raw(&ctx, (*name).into_value(ctx), wrap(ctx, act.clone()))?;
     }
 
@@ -108,13 +78,7 @@ pub(crate) fn build<'gc>(ctx: Context<'gc>) -> Result<Table<'gc>, Error<'gc>> {
             };
             Err(Error::from_value(
                 ctx.intern(
-                    format!(
-                        "oxin.action has no {name:?}. Actions taking no argument: {}. \
-                         Taking one: {}.",
-                        PLAIN.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "),
-                        WITH_ARG.join(", "),
-                    )
-                    .as_bytes(),
+                    format!("oxin.action has no {name:?}. Actions {}.", action_names()).as_bytes(),
                 )
                 .into_value(ctx),
             ))
@@ -173,7 +137,8 @@ fn workspace_taking<'gc>(
         name,
         Callback::from_fn(&ctx, move |ctx, _, mut stack| {
             let n: i64 = stack.consume(ctx)?;
-            let id = workspace_number(name, n).map_err(|m| raise(ctx, m))?;
+            let id =
+                workspace_number(n).map_err(|m| raise(ctx, format!("oxin.action.{name}: {m}")))?;
             stack.replace(ctx, wrap(ctx, make(id)));
             Ok(CallbackReturn::Return)
         }),
@@ -191,7 +156,8 @@ fn move_to_workspace<'gc>(ctx: Context<'gc>, action: Table<'gc>) -> Result<(), E
         NAME,
         Callback::from_fn(&ctx, |ctx, _, mut stack| {
             let (n, options): (i64, Value) = stack.consume(ctx)?;
-            let workspace = workspace_number(NAME, n).map_err(|m| raise(ctx, m))?;
+            let workspace =
+                workspace_number(n).map_err(|m| raise(ctx, format!("oxin.action.{NAME}: {m}")))?;
             let follow = match options {
                 Value::Nil => true,
                 Value::Table(t) => {
@@ -243,30 +209,6 @@ fn move_to_workspace<'gc>(ctx: Context<'gc>, action: Table<'gc>) -> Result<(), E
     Ok(())
 }
 
-/// A config's 1-based workspace number as the 0-based one the enum carries.
-/// Any number may be used — workspaces are made on demand — up to the
-/// 32-bit limit Hyprland also has.
-fn workspace_number(name: &str, n: i64) -> Result<usize, String> {
-    if !(1..=crate::state::MAX_WORKSPACE as i64).contains(&n) {
-        return Err(format!(
-            "oxin.action.{name}: workspaces are numbered from 1 to {}, got {n}",
-            crate::state::MAX_WORKSPACE
-        ));
-    }
-    Ok(n as usize - 1)
-}
-
 fn raise<'gc>(ctx: Context<'gc>, message: String) -> Error<'gc> {
     Error::from_value(ctx.intern(message.as_bytes()).into_value(ctx))
-}
-
-/// Accepts the long names and the single letters the `.conf` format used.
-fn direction(s: &str) -> Option<Direction> {
-    match s.to_ascii_lowercase().as_str() {
-        "l" | "left" => Some(Direction::Left),
-        "r" | "right" => Some(Direction::Right),
-        "u" | "up" => Some(Direction::Up),
-        "d" | "down" => Some(Direction::Down),
-        _ => None,
-    }
 }
