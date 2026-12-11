@@ -645,6 +645,13 @@ fn session_startup_loads_a_config_and_survives_a_broken_one() {
         Config::default().gap,
         "a broken config must not leave the earlier assignments applied",
     );
+    // ...but it keeps every built-in binding: a typo at login must not leave
+    // a session with no way to open a terminal or quit.
+    assert_eq!(
+        broken.config.binds.len(),
+        crate::config::defaults::default_binds(broken.config.modifier).len(),
+        "a broken config must still start with the default keymap",
+    );
     let reported = broken
         .registry
         .config_error

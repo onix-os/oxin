@@ -12,6 +12,7 @@ use luna::{Executor, Lua};
 use crate::config::Config;
 
 use super::registry::LuaRegistry;
+use super::staging::Staged;
 use super::{config, plugins, vm};
 
 /// Where `init.lua` is looked for, in order:
@@ -112,7 +113,7 @@ pub(crate) fn start() -> Session {
             Session {
                 vm,
                 registry,
-                config: Config::default(),
+                config: Staged::defaults(),
             }
         }
     }

@@ -36,6 +36,13 @@ impl Staged {
         Self::default()
     }
 
+    /// The built-in config alone, keymap included: what a session runs on
+    /// when its own config failed to load. Plain `Config::default()` has no
+    /// bindings; the keymap is only filled in by `finish`.
+    pub(crate) fn defaults() -> Config {
+        Self::new().finish().config
+    }
+
     /// Record a Lua function and return the id an `Action::Lua` carries.
     pub(crate) fn add_function(&mut self, f: StashedFunction) -> u32 {
         self.functions.push(f);
