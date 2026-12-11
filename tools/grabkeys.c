@@ -1,9 +1,10 @@
 // grabkeys — a window that asks for every key (keyboard-shortcuts-inhibit-v1),
 // as a remote-desktop viewer does, for the scripted headless checks
 // (tests/headless). It prints "active" or "inactive" whenever the compositor
-// grants or withdraws that, and exits after SECONDS.
+// grants or withdraws that, and exits after SECONDS. With `fullscreen` it
+// also asks for fullscreen before its first commit.
 //
-//   grabkeys SECONDS
+//   grabkeys SECONDS [fullscreen]
 //
 // Not part of the build; tests/headless/run.sh builds it (wayland-scanner
 // headers for xdg-shell and keyboard-shortcuts-inhibit-unstable-v1, as
@@ -157,6 +158,7 @@ static long now_msec(void) {
 
 int main(int argc, char **argv) {
     long seconds = argc > 1 ? atol(argv[1]) : 10;
+    bool fullscreen = argc > 2 && strcmp(argv[2], "fullscreen") == 0;
     struct wl_display *display = wl_display_connect(NULL);
     if (display == NULL) {
         fprintf(stderr, "grabkeys: cannot connect to the Wayland display\n");
@@ -178,6 +180,9 @@ int main(int argc, char **argv) {
     struct xdg_toplevel *toplevel = xdg_surface_get_toplevel(xdg_surface);
     xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
     xdg_toplevel_set_app_id(toplevel, "grabkeys");
+    if (fullscreen) {
+        xdg_toplevel_set_fullscreen(toplevel, NULL);
+    }
     wl_surface_commit(surface);
 
     struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor =

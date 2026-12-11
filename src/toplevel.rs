@@ -373,8 +373,17 @@ unsafe fn float_default_size(server: &Server) -> (i32, i32) {
 
 /// The client asked to enter or leave fullscreen (e.g. F11). Apply whatever
 /// it requested; the answer-configure happens inside set_fullscreen.
+///
+/// **Not before the first commit.** A client launched fullscreen may ask
+/// before its surface is initialized (the `fullscreen-early` scenario's does;
+/// foot waits for its first commit), and the configure set_fullscreen
+/// schedules would then abort the compositor. Its request stays in
+/// `requested` and `handle_map` applies it.
 unsafe extern "C" fn handle_request_fullscreen(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
+    if !(*(*(*tl).xdg_toplevel).base).initialized {
+        return;
+    }
     let server = &mut *(*tl).server;
     let want = crate::xdg_shell::requested_fullscreen((*tl).xdg_toplevel);
     set_fullscreen(server, tl, want);
