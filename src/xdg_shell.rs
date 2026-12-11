@@ -19,6 +19,21 @@ pub(crate) unsafe fn add_toplevel_tree(
     surface_tree
 }
 
+/// Close every popup of `base`, submenus first, and forget their scene
+/// trees. For before a window's tree is destroyed and remade: the popups'
+/// trees live inside it and go with it, but each popup's `data` would still
+/// point at its own, and a submenu opened later builds on its parent's.
+/// The app is told (`popup_done`), as when a menu is dismissed.
+pub(crate) unsafe fn close_popups(base: *mut wlr::wlr_xdg_surface) {
+    let link = std::mem::offset_of!(wlr::wlr_xdg_popup, link);
+    for popup in wl::items::<wlr::wlr_xdg_popup>(&mut (*base).popups, link) {
+        let popup_base = (*popup).base;
+        close_popups(popup_base);
+        (*popup_base).data = ptr::null_mut();
+        wlr::wlr_xdg_popup_destroy(popup);
+    }
+}
+
 /// The toplevel's root surface: what scene hit-testing resolves a click to.
 pub(crate) unsafe fn surface(toplevel: *mut wlr::wlr_xdg_toplevel) -> *mut wlr::wlr_surface {
     (*(*toplevel).base).surface

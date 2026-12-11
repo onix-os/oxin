@@ -274,6 +274,9 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
         .chain(server.scratchpad_hidden.iter().copied())
         .collect();
     for tl in windows {
+        // Its open menus would be left pointing into the tree destroyed
+        // here (see `close_popups`); the app reopens one when asked.
+        crate::xdg_shell::close_popups((*(*tl).xdg_toplevel).base);
         crate::scene::destroy_tree((*tl).scene_tree);
         // Rebuild into the layer matching the window's state, so a
         // fullscreen window comes back above the bars (and a floating
