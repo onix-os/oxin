@@ -516,6 +516,38 @@ workspace 3 empty HDMI-A-1
 Workspaces are made on demand and dropped when empty and off screen, so the
 numbers can have gaps, and only one that is on screen can be empty.
 
+List every window: its workspace (`-` for a hidden scratchpad), whether it is
+`tiled`, `floating`, `fullscreen` or `hidden`, whether it has keyboard focus,
+its app_id (`-` if none) and, for the rest of the line, its title:
+
+```sh
+0xinctl windows
+```
+
+```
+ok
+window 1 tiled unfocused firefox Mozilla Firefox
+window 1 tiled unfocused foot ~/src
+window 2 floating focused pavucontrol Volume Control
+```
+
+Run any built-in action from a script, by the name it has in `oxin.action`,
+with its argument after it. It does what a key bound to it would:
+
+```sh
+0xinctl dispatch workspace 3
+0xinctl dispatch focus left
+0xinctl dispatch move_to_workspace 2 follow=false
+0xinctl dispatch spawn foot -e htop
+
+# Go to wherever Firefox is.
+0xinctl dispatch workspace "$(0xinctl windows | awk '$5 == "firefox" {print $2; exit}')"
+```
+
+`0xinctl` exits with status 1 and prints the reason when an action does not
+exist or its argument is wrong. While the screen is locked, `workspaces` and
+`windows` still answer and `dispatch` is refused.
+
 0xin implements `ext-session-lock-v1` for secure lock clients such as Patin's
 touch-capable `patin-lock` or `swaylock`. Accepting a lock immediately covers
 every output with an opaque

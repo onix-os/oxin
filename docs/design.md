@@ -131,10 +131,10 @@ already visible from the arrangement.
 
 Under consideration, not committed:
 
-- **Runtime control** — the control socket exists (`0xinctl`), but its wire
-  is line-based and one-request-per-connection. Giving it length-prefixed
-  framing and exposing a named subset of the Lua API would let sibling tools
-  query 0xin directly.
+- **Runtime control framing** — `0xinctl` can list windows and dispatch any
+  built-in action ([Stage 11](phases/stage-11-runtime-control.md)), but its
+  wire is still line-based and one-request-per-connection. Length-prefixed
+  framing would let sibling tools hold a connection open and ask more.
 - **Exact tree-based directional navigation** — now that the split tree
   exists, `spatial_neighbor` could use its real adjacency instead of Stage
   5's geometric heuristic, fully resolving the corner-touch case. Not
