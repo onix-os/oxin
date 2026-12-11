@@ -144,7 +144,7 @@
           meta = {
             description = manifest.package.description;
             homepage = "https://github.com/onix-os/oxin";
-            license = lib.licenses.mit;
+            # No license until one is chosen (see README): none is claimed here.
             mainProgram = "0xin";
             platforms = lib.platforms.linux;
           };
