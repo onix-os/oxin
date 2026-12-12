@@ -268,7 +268,8 @@ fn bind_allowed(action: &Action, passing: bool) -> bool {
 /// Whether every key goes to the focused window: it asked for them
 /// (keyboard-shortcuts-inhibit, granted), or `pass_keys` was pressed in it.
 pub(crate) unsafe fn pass_keys_active(server: &Server) -> bool {
-    let flagged = !server.focused_tl.is_null() && (*server.focused_tl).pass_keys;
+    let flagged =
+        crate::toplevel::focused_window(server).is_some_and(|tl| unsafe { (*tl).pass_keys });
     let asked = crate::shortcuts_inhibit::inhibited(server);
     flagged || asked
 }
@@ -277,11 +278,10 @@ pub(crate) unsafe fn pass_keys_active(server: &Server) -> bool {
 /// A window that asked has its request granted or withdrawn (and is told);
 /// any other window is flagged.
 unsafe fn toggle_pass_keys(server: &mut Server) {
-    let tl = server.focused_tl;
-    if tl.is_null() {
+    let Some(tl) = crate::toplevel::focused_window(server) else {
         eprintln!("0xin: pass_keys: no window has keyboard focus");
         return;
-    }
+    };
     let on = !pass_keys_active(server);
     // Cleared either way, so a flag and a request can never disagree.
     (*tl).pass_keys = false;

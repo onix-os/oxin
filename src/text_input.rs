@@ -4,14 +4,17 @@
 //! wlroots speaks the protocol. 0xin tells each text input when its client
 //! gains or loses keyboard focus (enter/leave), and follows enable/disable.
 
-use crate::state::Server;
+use crate::later::Later;
 use crate::{wl, wlr};
 use std::os::raw::c_void;
 use std::ptr;
 
 /// The seat's text inputs. Lives as long as the process, like the seat.
 struct TextInputs {
-    server: *mut Server,
+    /// Telling `keybindings` waits for the current event to end: the focus
+    /// change that calls `update` comes from inside code holding the
+    /// `Server`.
+    later: *mut Later,
     seat: *mut wlr::wlr_seat,
     inputs: Vec<*mut TextInput>,
     /// What `text_input_changed` was last told.
@@ -28,12 +31,12 @@ struct TextInput {
 pub(crate) unsafe fn setup(
     display: *mut wlr::wl_display,
     seat: *mut wlr::wlr_seat,
-    server: *mut c_void,
+    later: *mut Later,
 ) {
     let manager = wlr::wlr_text_input_manager_v3_create(display);
     assert!(!manager.is_null(), "failed to create text-input manager");
     let all = Box::into_raw(Box::new(TextInputs {
-        server: server as *mut Server,
+        later,
         seat,
         inputs: Vec::new(),
         enabled: false,
@@ -58,7 +61,7 @@ unsafe fn update(all: *mut TextInputs) {
     });
     if (*all).enabled != enabled {
         (*all).enabled = enabled;
-        Server::with((*all).server, |server| {
+        crate::later::run((*all).later, move |server| {
             crate::keybindings::text_input_changed(server, enabled)
         });
     }

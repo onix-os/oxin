@@ -439,19 +439,23 @@ pub(crate) unsafe fn apply_border(server: &Server, tl: *mut Toplevel) {
 
 /// The seat's keyboard focus moved — by a keybinding, a click, a tap, a
 /// workspace switch, a lock screen, a layer surface taking the keyboard;
-/// this signal sees all of them. Repaint the borders of the window that lost
-/// focus and the one that gained it.
+/// this signal sees all of them. wlroots emits it from inside the call that
+/// moved focus, made by code that holds the `Server`, so the rest waits
+/// until that is done (`crate::later`).
 pub(crate) unsafe extern "C" fn handle_keyboard_focus_change(
     userdata: *mut c_void,
-    data: *mut c_void,
+    _data: *mut c_void,
 ) {
-    let (_held, server) = Server::enter(userdata as *mut Server);
-    let surface = (*(data as *mut wlr::wlr_seat_keyboard_focus_change_event)).new_surface;
-    let now = if surface.is_null() {
-        ptr::null_mut()
-    } else {
-        toplevel_from_surface(server, surface).unwrap_or(ptr::null_mut())
-    };
+    crate::later::run(userdata as *mut crate::later::Later, |server| {
+        focus_changed(server)
+    });
+}
+
+/// Catch up with where keyboard focus is now: repaint the borders of the
+/// window that lost it and the one that has it, and report whether keys
+/// pass through.
+unsafe fn focus_changed(server: &mut Server) {
+    let now = focused_window(server).unwrap_or(ptr::null_mut());
     let before = std::mem::replace(&mut server.focused_tl, now);
     // Whether keys pass through follows the focused surface.
     crate::keybindings::report_pass_keys(server);
@@ -463,6 +467,17 @@ pub(crate) unsafe extern "C" fn handle_keyboard_focus_change(
             apply_border(server, tl);
         }
     }
+}
+
+/// The window that has keyboard focus right now, as the seat has it.
+/// `Server::focused_tl` catches up with it only once the current event is
+/// done (`handle_keyboard_focus_change`).
+pub(crate) unsafe fn focused_window(server: &Server) -> Option<*mut Toplevel> {
+    let surface = (*server.seat).keyboard_state.focused_surface;
+    if surface.is_null() {
+        return None;
+    }
+    toplevel_from_surface(server, surface)
 }
 
 /// The toplevel whose root surface is `surface`, if we track one.

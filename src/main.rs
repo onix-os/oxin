@@ -28,6 +28,7 @@ mod decoration;
 mod events;
 mod input;
 mod keybindings;
+mod later;
 mod layer_shell;
 mod layout;
 mod lua;
@@ -286,9 +287,12 @@ fn main() {
         server.lua = LuaLink::new(&mut lua_vm as *mut _, &mut lua_registry as *mut _);
 
         let server_ptr = &mut server as *mut Server as *mut c_void;
+        // What handlers wlroots calls in the middle of our own code leave for
+        // once the current event is done.
+        let later = later::new(server_ptr as *mut Server, server.event_loop);
         // Focused clients use the standard text-input-v3 protocol to request
         // whichever OSK the profile configured (wvkbd today, replaceable later).
-        text_input::setup(display, seat, server_ptr);
+        text_input::setup(display, seat, later);
         // On-screen keyboards (e.g. wvkbd) and remote-desktop servers create
         // virtual keyboards for this seat. Their keys go to seat focus, and
         // trigger bindings only with `oxin.virtual_keyboard_binds`.
@@ -318,7 +322,7 @@ fn main() {
         wl::listen(
             &mut (*seat).keyboard_state.events.focus_change,
             handle_keyboard_focus_change,
-            server_ptr,
+            later as *mut c_void,
         );
         cursor::set_gestures(
             cursor,
