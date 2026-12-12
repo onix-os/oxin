@@ -4,7 +4,7 @@
 //! to the scene. Also directional focus/move and layer-shell arrangement.
 
 use crate::config::Direction;
-use crate::layout::{tree_insert_at, tree_leaf_count, tree_rects, tree_remove};
+use crate::layout::{tree_insert_at, tree_leaf_count, tree_rects, tree_remove, Node};
 use crate::scene;
 use crate::state::*;
 use crate::wlr;
@@ -96,10 +96,12 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
         if let Some(solo_tl) = ws.solo {
             // solo_tl is never fullscreen (set_solo excludes it) — the
             // branch above already placed any genuinely-fullscreen window on
-            // this workspace. Give the solo target the usable area (not the
-            // full output box — solo isn't meant to be true fullscreen) and
-            // skip the normal tiled placement entirely for this output.
-            let (x, y, w, h) = inset_for_border((o.ux, o.uy, o.uw, o.uh), bw);
+            // this workspace. Give the solo target the box a lone tile gets:
+            // the usable area less the outer gap (not the full output box —
+            // solo isn't meant to be true fullscreen), and skip the normal
+            // tiled placement entirely for this output.
+            let tile = tree_rects(&Node::Leaf, o.ux, o.uy, o.uw, o.uh, gap)[0];
+            let (x, y, w, h) = inset_for_border(tile, bw);
             place(solo_tl, x, y, w, h);
             continue;
         }

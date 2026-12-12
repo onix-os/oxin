@@ -2,11 +2,11 @@
 
 **What it is.** An opt-in touchscreen trigger: double-tapping a tiled window
 temporarily makes it the only visible window on its workspace — everything
-else hides, it fills the usable area — and double-tapping it again restores
+else hides, it fills the usable area less the gap — and double-tapping it again restores
 the exact prior tiled layout.
 
 **Gate:** *With several tiled windows on a workspace, double-tapping one
-solos it (others hidden, it fills the usable area, bars stay visible);
+solos it (others hidden, it fills the usable area less the gap, bars stay visible);
 double-tapping it again restores every window to precisely the layout —
 including any manually-resized splits — it had before.*
 
@@ -36,8 +36,9 @@ node paints above them), but it isn't a fit for a quick "peek" gesture:
 
 Solo instead never touches the split tree at all — it's a per-workspace
 `solo: Option<*mut Toplevel>` that purely decides which window's scene node
-is enabled and where the solo target is placed (the usable area, not the
-full output box — this isn't true fullscreen, panels/bars stay visible).
+is enabled and where the solo target is placed (the box a lone tile gets:
+the usable area less the gap, not the full output box — this isn't true
+fullscreen, panels/bars stay visible).
 Toggling off requires no explicit restore: the very next tiling pass simply
 recomputes every rect from the untouched split tree.
 
