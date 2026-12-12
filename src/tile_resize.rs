@@ -62,8 +62,7 @@ pub(crate) unsafe fn start(server: &mut Server, tl: *mut Toplevel, x: f64, y: f6
         _ => TileResizeGrab::default(),
     };
     crate::input::end_grab(server);
-    server.grab = GrabMode::TileResize;
-    server.grab_tl = tl;
+    crate::input::set_grab(server, GrabMode::TileResize, tl);
     (server.grab_cx, server.grab_cy) = (x, y);
     server.tile_resize = edges;
     true

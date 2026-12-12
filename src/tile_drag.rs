@@ -196,8 +196,7 @@ pub(crate) unsafe fn start(server: &mut Server, tl: *mut Toplevel) -> bool {
     let preview = scene::add_rect(server.tree_floating, 0, 0, 1, 1, [r * a, g * a, b * a, a]);
     scene::set_rect_enabled(preview, false);
     server.drag_preview = preview;
-    server.grab = GrabMode::TileMove;
-    server.grab_tl = tl;
+    crate::input::set_grab(server, GrabMode::TileMove, tl);
     true
 }
 

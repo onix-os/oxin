@@ -2,7 +2,7 @@
 
 use crate::config::{Action, GestureTrigger, MOD_MASK};
 use crate::keybindings::dispatch_action;
-use crate::state::{GrabMode, Server};
+use crate::state::{GrabMode, Server, Toplevel};
 use crate::toplevel::{clamp_floating, set_solo, toplevel_from_surface};
 use crate::wlr;
 use std::os::raw::c_void;
@@ -154,9 +154,16 @@ pub(crate) unsafe fn double_tap(server: &mut Server, root: *mut wlr::wlr_surface
 /// whatever cuts a grab short: its window closing or hiding, the screen
 /// locking.
 pub(crate) unsafe fn end_grab(server: &mut Server) {
-    server.grab = GrabMode::None;
-    server.grab_tl = ptr::null_mut();
+    set_grab(server, GrabMode::None, ptr::null_mut());
     crate::tile_drag::drop_preview(server);
+}
+
+/// Start (or with `GrabMode::None`, end) a pointer grab of `tl`. The cursor
+/// keeps a copy of whether one is on.
+pub(crate) unsafe fn set_grab(server: &mut Server, mode: GrabMode, tl: *mut Toplevel) {
+    server.grab = mode;
+    server.grab_tl = tl;
+    crate::cursor::set_grabbing(server.cursor, mode != GrabMode::None);
 }
 
 /// Every pointer button, before the client (`cursor`); `root` is the window
@@ -209,8 +216,7 @@ pub(crate) unsafe fn grab_button(
         };
     }
     end_grab(server);
-    server.grab = mode;
-    server.grab_tl = tl;
+    set_grab(server, mode, tl);
     (server.grab_cx, server.grab_cy) = (cx, cy);
     (server.grab_x, server.grab_y, server.grab_w, server.grab_h) =
         ((*tl).x, (*tl).y, (*tl).w, (*tl).h);

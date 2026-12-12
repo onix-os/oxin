@@ -39,6 +39,10 @@ pub(crate) struct Pointer {
     configured_gesture_mask: u32,
     pub(crate) keyboard_visible: bool,
     pub(crate) keyboard_height: i32,
+    /// Whether a pointer grab (`Server::grab`) is on, kept by
+    /// `input::set_grab`: a warp needs to know without borrowing the
+    /// `Server`, which whoever warped still holds.
+    grabbing: bool,
     pub(crate) touch: touch::Touch,
     pub(crate) touchpad: touchpad::Touchpad,
 }
@@ -79,6 +83,7 @@ pub(crate) unsafe fn setup(
         configured_gesture_mask: 0,
         keyboard_visible: false,
         keyboard_height: 0,
+        grabbing: false,
         touch: touch::Touch::default(),
         touchpad: touchpad::Touchpad::default(),
     }));
@@ -137,6 +142,13 @@ pub(crate) unsafe fn set_keyboard_visible(cursor: *mut wlr::wlr_cursor, visible:
 pub(crate) unsafe fn set_keyboard_height(cursor: *mut wlr::wlr_cursor, height: i32) {
     if height > 0 {
         (*pointer(cursor)).keyboard_height = height;
+    }
+}
+
+/// Whether a pointer grab is on (see `Pointer::grabbing`).
+pub(crate) unsafe fn set_grabbing(cursor: *mut wlr::wlr_cursor, on: bool) {
+    if !cursor.is_null() {
+        (*pointer(cursor)).grabbing = on;
     }
 }
 
@@ -292,14 +304,19 @@ unsafe fn pointer_update(p: *mut Pointer, time: u32, may_focus: bool) {
 unsafe fn process_motion(p: *mut Pointer, time: u32, may_focus: bool) {
     let (x, y) = ((*(*p).cursor).x, (*(*p).cursor).y);
     // An active grab owns the cursor: the grabbed window follows it and no
-    // client sees enter or motion until the grab ends.
-    if !(*p).server.is_null()
-        && Server::with((*p).server, |server| {
+    // client sees enter or motion until the grab ends. Only a hand movement
+    // moves the window. A warp or a re-base comes from code that holds the
+    // `Server`, so it leaves the grab be.
+    if (*p).grabbing && !(*p).server.is_null() {
+        if !may_focus {
+            return;
+        }
+        if Server::with((*p).server, |server| {
             crate::input::grab_motion(server, x, y)
-        })
-    {
-        wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"grabbing".as_ptr());
-        return;
+        }) {
+            wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"grabbing".as_ptr());
+            return;
+        }
     }
     // A held button keeps the pointer on the surface it was pressed on. Not
     // when wlroots runs a grab of its own (drag-and-drop needs the enters to
