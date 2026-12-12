@@ -57,11 +57,14 @@ pub(crate) fn cleanup(server: &Server) {
 }
 
 unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) {
-    let (_held, server) = Server::enter(userdata as *mut Server);
-    let Some(listener) = server.control_listener.as_ref() else {
-        return;
-    };
-    let Ok((mut stream, _)) = listener.accept() else {
+    let server = userdata as *mut Server;
+    let accepted = Server::with(server, |server| {
+        server
+            .control_listener
+            .as_ref()
+            .map(|listener| listener.accept())
+    });
+    let Some(Ok((mut stream, _))) = accepted else {
         return;
     };
 
@@ -70,13 +73,28 @@ unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) 
         Ok(0) => "error empty request\n".to_string(),
         Ok(length) => {
             let request = String::from_utf8_lossy(&bytes[..length]);
-            dispatch(server, request.trim())
+            respond(server, request.trim())
         }
         Err(error) => format!("error cannot read request: {error}\n"),
     };
     stream.write_all(response.as_bytes()).ok();
 }
 
+/// The answer to one request. Adding or removing an output is the one that
+/// can't hold the `Server` throughout: wlroots runs 0xin's own output
+/// handlers before it returns, and they borrow it themselves. So what to
+/// change is worked out with the `Server` borrowed, and changed after.
+unsafe fn respond(server: *mut Server, request: &str) -> String {
+    let result = match request.strip_prefix("headless-output ") {
+        Some(argument) => Server::with(server, |server| headless_output(server, argument))
+            .and_then(|change| change.make()),
+        None => return Server::with(server, |server| dispatch(server, request)),
+    };
+    match result {
+        Ok(()) => "ok\n".into(),
+        Err(error) => format!("error {error}\n"),
+    }
+}
 unsafe fn dispatch(server: &mut Server, request: &str) -> String {
     if request == "workspaces" {
         return query_workspaces(server);
@@ -114,12 +132,6 @@ unsafe fn dispatch(server: &mut Server, request: &str) -> String {
                 crate::keybindings::dispatch_action(server, action);
                 "ok\n".into()
             }
-            Err(error) => format!("error {error}\n"),
-        };
-    }
-    if let Some(argument) = request.strip_prefix("headless-output ") {
-        return match headless_output(server, argument) {
-            Ok(()) => "ok\n".into(),
             Err(error) => format!("error {error}\n"),
         };
     }
@@ -257,17 +269,55 @@ unsafe fn window_line(server: &Server, tl: *mut Toplevel, workspace: Option<usiz
 /// `headless-output add WxH` / `headless-output remove NAME`: plug and unplug
 /// a monitor on the headless backend, so what that does to workspaces can be
 /// tested without hardware. Refused for anything but a headless output.
-unsafe fn headless_output(server: &mut Server, argument: &str) -> Result<(), String> {
+/// A `headless-output` request, checked and ready to make (`respond`).
+enum OutputChange {
+    Add {
+        backend: *mut wlr::wlr_backend,
+        w: i32,
+        h: i32,
+    },
+    Remove {
+        output: *mut wlr::wlr_output,
+        name: String,
+    },
+}
+
+impl OutputChange {
+    /// Make the change. Must run with the `Server` not borrowed.
+    unsafe fn make(self) -> Result<(), String> {
+        match self {
+            OutputChange::Add { backend, w, h } => {
+                if !crate::output::headless_add(backend, w, h) {
+                    return Err("no headless backend (it failed to start; see the 0xin log)".into());
+                }
+            }
+            OutputChange::Remove { output, name } => {
+                if !crate::output::headless_remove(output) {
+                    return Err(format!("{name} is not a headless output"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+unsafe fn headless_output(server: &Server, argument: &str) -> Result<OutputChange, String> {
+    // The others mutating state are refused in `dispatch`, but this one
+    // never gets there.
+    if server.locked {
+        return Err("session is locked".into());
+    }
     if let Some(size) = argument.strip_prefix("add ") {
         let (w, h) = size
             .split_once('x')
             .and_then(|(w, h)| Some((w.parse::<i32>().ok()?, h.parse::<i32>().ok()?)))
             .filter(|&(w, h)| w > 0 && h > 0)
             .ok_or("expected `headless-output add WIDTHxHEIGHT`")?;
-        if !crate::output::headless_add(server.backend, w, h) {
-            return Err("no headless backend (it failed to start; see the 0xin log)".into());
-        }
-        return Ok(());
+        return Ok(OutputChange::Add {
+            backend: server.backend,
+            w,
+            h,
+        });
     }
     if let Some(name) = argument.strip_prefix("remove ") {
         let output = server
@@ -276,10 +326,10 @@ unsafe fn headless_output(server: &mut Server, argument: &str) -> Result<(), Str
             .find(|o| o.name == name)
             .ok_or_else(|| format!("no output named {name}"))?
             .wlr_output;
-        if !crate::output::headless_remove(output) {
-            return Err(format!("{name} is not a headless output"));
-        }
-        return Ok(());
+        return Ok(OutputChange::Remove {
+            output,
+            name: name.to_owned(),
+        });
     }
     Err("expected `headless-output add WxH` or `headless-output remove NAME`".into())
 }

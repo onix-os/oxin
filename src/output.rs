@@ -205,25 +205,28 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
 /// its listeners + background before wlroots finishes it (else it asserts a
 /// non-empty frame listener list), then drop it from our list.
 unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_void) {
-    let (_held, server) = Server::enter(userdata as *mut Server);
     let output = data as *mut wlr::wlr_output;
-    let Some(pos) = server.outputs.iter().position(|o| o.wlr_output == output) else {
-        return;
-    };
     // Its bars and wallpaper go with it. A layer surface belongs to one
     // output for life, and the protocol's `closed` is for exactly this: the
     // client makes a new one for whichever output it wants next. Kept, they
     // would hold a pointer to this output, which a monitor plugged in later
-    // can be given again. Each one's destroy handler untracks it.
-    let closing: Vec<*mut LayerSurface> = server
-        .layers
-        .iter()
-        .copied()
-        .filter(|&l| (*l).wlr_output == output)
-        .collect();
+    // can be given again. Each one's unmap and destroy handlers untrack it,
+    // borrowing the `Server` as wlroots runs them, so it isn't held here.
+    let closing: Vec<*mut LayerSurface> = Server::with(userdata as *mut Server, |server| {
+        server
+            .layers
+            .iter()
+            .copied()
+            .filter(|&l| (*l).wlr_output == output)
+            .collect()
+    });
     for l in closing {
         wlr::wlr_layer_surface_v1_destroy((*l).wlr_layer_surface);
     }
+    let (_held, server) = Server::enter(userdata as *mut Server);
+    let Some(pos) = server.outputs.iter().position(|o| o.wlr_output == output) else {
+        return;
+    };
     workspaces::output_disconnecting(server, pos);
     let o = &server.outputs[pos];
     // Remove the frame listener first (so no more frame callbacks), then it's
