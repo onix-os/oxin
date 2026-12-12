@@ -57,7 +57,7 @@ pub(crate) fn cleanup(server: &Server) {
 }
 
 unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let Some(listener) = server.control_listener.as_ref() else {
         return;
     };

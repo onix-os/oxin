@@ -65,7 +65,7 @@ unsafe fn clear_fallbacks(server: &mut Server) {
 }
 
 unsafe extern "C" fn handle_new_lock(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let lock = data as *mut wlr::wlr_session_lock_v1;
     if !server.active_lock.is_null() {
         eprintln!("0xin: rejecting a second concurrent session lock");
@@ -97,7 +97,7 @@ unsafe extern "C" fn handle_new_lock(userdata: *mut c_void, data: *mut c_void) {
 }
 
 unsafe extern "C" fn handle_new_surface(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let lock_surface = data as *mut wlr::wlr_session_lock_surface_v1;
     let output = (*lock_surface).output;
     let Some(output_state) = server.outputs.iter().find(|item| item.wlr_output == output) else {
@@ -136,7 +136,7 @@ unsafe extern "C" fn handle_new_surface(userdata: *mut c_void, data: *mut c_void
 
 unsafe extern "C" fn handle_surface_map(userdata: *mut c_void, _data: *mut c_void) {
     let surface = &*(userdata as *mut LockSurface);
-    let server = &mut *surface.server;
+    let (_held, server) = Server::enter(surface.server);
     if server.locked && !server.active_lock.is_null() {
         crate::seat::keyboard_enter(server.seat, (*surface.lock_surface).surface);
     }
@@ -146,14 +146,14 @@ unsafe extern "C" fn handle_surface_destroy(userdata: *mut c_void, _data: *mut c
     let surface = userdata as *mut LockSurface;
     wl::remove((*surface).map_listener);
     wl::remove((*surface).destroy_listener);
-    let server = &mut *(*surface).server;
+    let (_held, server) = Server::enter((*surface).server);
     server.lock_surfaces.retain(|&item| item != surface);
     // wlroots' scene-subsurface helper follows surface destruction itself.
     drop(Box::from_raw(surface));
 }
 
 unsafe extern "C" fn handle_unlock(userdata: *mut c_void, _data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     server.locked = false;
     crate::scene::set_tree_enabled(server.tree_session_lock, false);
     clear_fallbacks(server);
@@ -169,7 +169,7 @@ unsafe extern "C" fn handle_unlock(userdata: *mut c_void, _data: *mut c_void) {
 }
 
 unsafe extern "C" fn handle_lock_destroy(userdata: *mut c_void, _data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     wl::remove(server.lock_new_surface_listener);
     wl::remove(server.lock_unlock_listener);
     wl::remove(server.lock_destroy_listener);

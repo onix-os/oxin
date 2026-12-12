@@ -63,7 +63,7 @@ unsafe fn layout_box(server: &Server, output: *mut wlr::wlr_output) -> (i32, i32
 
 /// The backend produced an output (a monitor, or a window when nested).
 pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let output = data as *mut wlr::wlr_output;
 
     // Give the output our renderer + allocator so it can produce buffers.
@@ -205,7 +205,7 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
 /// its listeners + background before wlroots finishes it (else it asserts a
 /// non-empty frame listener list), then drop it from our list.
 unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let output = data as *mut wlr::wlr_output;
     let Some(pos) = server.outputs.iter().position(|o| o.wlr_output == output) else {
         return;
@@ -269,7 +269,7 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
 /// each output to force a full repaint (the post-modeset swapchain is fresh, so
 /// the scene paints everything, not just damaged regions).
 pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     if server.session.is_null() || !(*server.session).active {
         eprintln!("0xin: session inactive (VT switched away)");
         return;
@@ -336,7 +336,7 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
 /// idle windows — which generate no damage of their own — are re-presented.
 unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
     let ctx = &*(userdata as *mut FrameCtx);
-    let server = &mut *ctx.server;
+    let (_held, server) = Server::enter(ctx.server);
     if let Some(pos) = server
         .outputs
         .iter()

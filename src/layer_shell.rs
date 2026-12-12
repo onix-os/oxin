@@ -11,7 +11,7 @@ use std::ptr;
 /// didn't request one, places it in the scene tree matching its layer, and
 /// registers its lifecycle listeners.
 pub(crate) unsafe extern "C" fn handle_new_layer_surface(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let ls = data as *mut wlr::wlr_layer_surface_v1;
 
     // Null if the client didn't ask for an output; one is given here.
@@ -70,7 +70,7 @@ pub(crate) unsafe extern "C" fn handle_new_layer_surface(userdata: *mut c_void, 
 /// Re-arrange the layer surface's output whenever one of its lifecycle events
 /// fires. The initial commit's configure is what lets the client map.
 unsafe fn rearrange_layer_output(l: &LayerSurface) {
-    let server = &mut *l.server;
+    let (_held, server) = Server::enter(l.server);
     if let Some(idx) = server
         .outputs
         .iter()
@@ -122,7 +122,7 @@ unsafe extern "C" fn handle_layer_destroy(userdata: *mut c_void, _data: *mut c_v
     wl::remove((*l).unmap_listener);
     wl::remove((*l).destroy_listener);
 
-    let server = &mut *(*l).server;
+    let (_held, server) = Server::enter((*l).server);
     let wlr_output = (*l).wlr_output;
     server.layers.retain(|&x| x != l);
     if let Some(idx) = server

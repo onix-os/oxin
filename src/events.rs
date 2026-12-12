@@ -59,7 +59,7 @@ pub(crate) fn cleanup(server: &Server) {
 /// nonblocking, and several subscribers can show up in the same readable
 /// event.
 unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let Some(listener) = server.event_listener.as_ref() else {
         return;
     };

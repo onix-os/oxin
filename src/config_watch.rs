@@ -110,7 +110,7 @@ fn any_relevant(records: &[u8]) -> bool {
 }
 
 unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let Some(fd) = &server.watch_fd else {
         return;
     };
@@ -126,7 +126,7 @@ unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) 
 }
 
 unsafe extern "C" fn handle_timer(userdata: *mut c_void, source: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let source = source as *mut crate::wl::Source;
     if server.watch_timer != source {
         return;

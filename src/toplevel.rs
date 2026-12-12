@@ -128,7 +128,7 @@ unsafe extern "C" fn handle_new_subsurface(userdata: *mut c_void, data: *mut c_v
 unsafe extern "C" fn handle_subsurface_commit(userdata: *mut c_void, _data: *mut c_void) {
     let watch = userdata as *mut SubsurfaceWatch;
     let tl = (*watch).tl;
-    apply_decorations(&*(*tl).server, tl);
+    Server::with((*tl).server, |server| apply_decorations(server, tl));
 }
 
 /// Our commit and new_subsurface listeners must run *after* wlroots' own scene
@@ -384,7 +384,7 @@ unsafe extern "C" fn handle_request_fullscreen(userdata: *mut c_void, _data: *mu
     if !(*(*(*tl).xdg_toplevel).base).initialized {
         return;
     }
-    let server = &mut *(*tl).server;
+    let (_held, server) = Server::enter((*tl).server);
     let want = crate::xdg_shell::requested_fullscreen((*tl).xdg_toplevel);
     set_fullscreen(server, tl, want);
 }
@@ -445,7 +445,7 @@ pub(crate) unsafe extern "C" fn handle_keyboard_focus_change(
     userdata: *mut c_void,
     data: *mut c_void,
 ) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let surface = (*(data as *mut wlr::wlr_seat_keyboard_focus_change_event)).new_surface;
     let now = if surface.is_null() {
         ptr::null_mut()
@@ -489,7 +489,7 @@ pub(crate) unsafe fn toplevel_from_surface(
 /// frame the client ever draws already fits.
 unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
-    let server = &*(*tl).server;
+    let (_held, server) = Server::enter((*tl).server);
     // Surface buffers do not necessarily exist when the scene tree is first
     // created. Reapply on every commit so new buffers and subsurfaces inherit
     // the configured application opacity.
@@ -553,7 +553,7 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
 /// re-tile and focus it.
 unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
-    let server = &mut *(*tl).server;
+    let (_held, server) = Server::enter((*tl).server);
     // Mapping is a final backstop after the client has attached its initial
     // buffer. Commits keep this updated for later buffer/subsurface changes.
     crate::scene::set_tree_opacity((*tl).scene_tree, server.config.window_opacity);
@@ -654,7 +654,7 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
 /// A window's surface was unmapped (hidden): drop it from the layout.
 unsafe extern "C" fn handle_unmap(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
-    let server = &mut *(*tl).server;
+    let (_held, server) = Server::enter((*tl).server);
     // Captured before `remove_window` frees the tracking that identifies it.
     let owner = server
         .workspaces
@@ -683,7 +683,7 @@ unsafe extern "C" fn handle_unmap(userdata: *mut c_void, _data: *mut c_void) {
 /// and free our tracking.
 unsafe extern "C" fn handle_destroy(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
-    let server = &mut *(*tl).server;
+    let (_held, server) = Server::enter((*tl).server);
     // Remove every listener we put on this window before wlroots frees it.
     wl::remove((*tl).commit_listener);
     wl::remove((*tl).map_listener);

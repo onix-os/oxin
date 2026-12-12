@@ -33,7 +33,7 @@ pub(crate) unsafe fn setup(
 }
 
 unsafe extern "C" fn handle_new_inhibitor(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let inhibitor = data as *mut wlr::wlr_keyboard_shortcuts_inhibitor_v1;
     wl::listen_once(
         &mut (*inhibitor).events.destroy,
@@ -59,14 +59,14 @@ unsafe extern "C" fn handle_new_inhibitor(userdata: *mut c_void, data: *mut c_vo
 }
 
 unsafe extern "C" fn handle_inhibitor_destroy(userdata: *mut c_void, _data: *mut c_void) {
-    let server = &*(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     // The inhibitor is still on the manager's list (and maybe still active)
     // while its destroy signal runs; look again once it is really gone.
     wlr::wl_event_loop_add_idle(server.event_loop, Some(report_when_idle), userdata);
 }
 
 unsafe extern "C" fn report_when_idle(userdata: *mut c_void) {
-    report_pass_keys(&mut *(userdata as *mut Server));
+    Server::with(userdata as *mut Server, |server| report_pass_keys(server));
 }
 
 /// The request made for the surface that has keyboard focus, if any.

@@ -46,7 +46,8 @@ pub(crate) struct TileResizeGrab {
 pub(crate) const REPAINT_FRAMES: u32 = 3;
 
 /// Long-lived compositor state. A pointer to it is the `userdata` of most
-/// wlroots listeners (`wl::listen`), so each handler can reach it.
+/// wlroots listeners (`wl::listen`), so each handler can reach it — through
+/// `Server::enter`, never by dereferencing the pointer itself.
 pub(crate) struct Server {
     pub(crate) display: *mut wlr::wl_display,
     /// The login session (DRM/libseat); NULL when running nested. Used for VT
@@ -397,4 +398,32 @@ pub(crate) struct LockSurface {
     pub(crate) lock_surface: *mut wlr::wlr_session_lock_surface_v1,
     pub(crate) map_listener: *mut crate::wl::Listener,
     pub(crate) destroy_listener: *mut crate::wl::Listener,
+}
+
+/// Proof that this handler holds the one borrow of the `Server` there may be
+/// at a time; the borrow ends when it is dropped.
+///
+/// Handlers reach the `Server` through a raw pointer (a listener's
+/// `userdata`, `Toplevel::server`, ...). Some wlroots calls emit a signal
+/// straight back into another handler; if that one borrowed the `Server`
+/// while the caller still held its `&mut Server`, the two would alias, which
+/// is undefined behaviour: the compiler may keep a field in a register
+/// across the call and never see the change. So code holding the `Server`
+/// must not make such a call, and a handler wlroots can reach that way must
+/// leave the `Server` alone (see docs/architecture.md).
+pub(crate) struct ServerBorrow(());
+
+impl Server {
+    /// Borrow the `Server` behind `ptr` for as long as the returned
+    /// `ServerBorrow` lives: `let (_held, server) = Server::enter(ptr);`.
+    pub(crate) unsafe fn enter<'a>(ptr: *mut Server) -> (ServerBorrow, &'a mut Server) {
+        (ServerBorrow(()), &mut *ptr)
+    }
+
+    /// `f` with the `Server` behind `ptr` borrowed (see `enter`), for a
+    /// borrow that should end as soon as the call does.
+    pub(crate) unsafe fn with<R>(ptr: *mut Server, f: impl FnOnce(&mut Server) -> R) -> R {
+        let (_held, server) = Server::enter(ptr);
+        f(server)
+    }
 }

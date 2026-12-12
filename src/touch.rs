@@ -260,7 +260,7 @@ unsafe fn bound(p: *mut Pointer, trigger: u32) -> bool {
 
 unsafe fn fire(p: *mut Pointer, trigger: u32) {
     if !(*p).server.is_null() {
-        crate::input::gesture(&mut *(*p).server, trigger);
+        crate::state::Server::with((*p).server, |server| crate::input::gesture(server, trigger));
     }
 }
 
@@ -589,7 +589,7 @@ unsafe fn tap_check(p: *mut Pointer, time: u32) {
     if matched {
         // Used up: a third tap starts a new pair.
         touch.last_tap_surface = ptr::null_mut();
-        crate::input::double_tap(&mut *(*p).server, root);
+        crate::state::Server::with((*p).server, |server| crate::input::double_tap(server, root));
     } else {
         touch.last_tap_surface = root;
         touch.last_tap = at;

@@ -306,7 +306,7 @@ pub(crate) unsafe fn report_pass_keys(server: &mut Server) {
 
 /// A client started or stopped asking for every key.
 unsafe extern "C" fn handle_hold_timer(userdata: *mut c_void, source: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let source = source as *mut crate::wl::Source;
     if server.hold_source != source {
         return;

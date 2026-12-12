@@ -58,7 +58,9 @@ unsafe fn update(all: *mut TextInputs) {
     });
     if (*all).enabled != enabled {
         (*all).enabled = enabled;
-        crate::keybindings::text_input_changed(&mut *(*all).server, enabled);
+        Server::with((*all).server, |server| {
+            crate::keybindings::text_input_changed(server, enabled)
+        });
     }
 }
 

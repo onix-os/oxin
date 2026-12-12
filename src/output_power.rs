@@ -17,7 +17,7 @@ pub(crate) unsafe fn setup(display: *mut wlr::wl_display, userdata: *mut c_void)
 }
 
 unsafe extern "C" fn handle_set_mode(userdata: *mut c_void, data: *mut c_void) {
-    let server = &mut *(userdata as *mut Server);
+    let (_held, server) = Server::enter(userdata as *mut Server);
     let event = &*(data as *mut wlr::wlr_output_power_v1_set_mode_event);
     let output = event.output;
     let on = event.mode == wlr::zwlr_output_power_v1_mode_ZWLR_OUTPUT_POWER_V1_MODE_ON;

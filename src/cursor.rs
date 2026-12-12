@@ -226,7 +226,9 @@ pub(crate) unsafe fn focus_surface(p: *mut Pointer, surface: *mut wlr::wlr_surfa
     }
     crate::seat::keyboard_enter((*p).seat, root);
     if !(*p).server.is_null() {
-        crate::input::click_focus(&mut *(*p).server, root);
+        Server::with((*p).server, |server| {
+            crate::input::click_focus(server, root)
+        });
     }
 }
 
@@ -291,7 +293,11 @@ unsafe fn process_motion(p: *mut Pointer, time: u32, may_focus: bool) {
     let (x, y) = ((*(*p).cursor).x, (*(*p).cursor).y);
     // An active grab owns the cursor: the grabbed window follows it and no
     // client sees enter or motion until the grab ends.
-    if !(*p).server.is_null() && crate::input::grab_motion(&mut *(*p).server, x, y) {
+    if !(*p).server.is_null()
+        && Server::with((*p).server, |server| {
+            crate::input::grab_motion(server, x, y)
+        })
+    {
         wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"grabbing".as_ptr());
         return;
     }
@@ -368,7 +374,9 @@ unsafe extern "C" fn handle_button(userdata: *mut c_void, data: *mut c_void) {
             } else {
                 wlr::wlr_keyboard_get_modifiers(keyboard)
             };
-            if crate::input::grab_button(&mut *(*p).server, root, e.button, mods, true, x, y) {
+            if Server::with((*p).server, |server| {
+                crate::input::grab_button(server, root, e.button, mods, true, x, y)
+            }) {
                 // The window leaves the pointer for the grab, so it is
                 // entered again (and sets its own cursor over ours) when the
                 // grab ends. Not while a held button keeps it on another.
@@ -401,7 +409,9 @@ unsafe extern "C" fn handle_button(userdata: *mut c_void, data: *mut c_void) {
             }
         }
     } else if !(*p).server.is_null()
-        && crate::input::grab_button(&mut *(*p).server, ptr::null_mut(), e.button, 0, false, x, y)
+        && Server::with((*p).server, |server| {
+            crate::input::grab_button(server, ptr::null_mut(), e.button, 0, false, x, y)
+        })
     {
         // A release ends an active grab and goes with it: the client never
         // saw the press. The pointer goes back to what is under it, whose

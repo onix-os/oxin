@@ -120,7 +120,7 @@ unsafe fn bound(p: *mut Pointer, trigger: u32) -> bool {
 
 unsafe fn fire(p: *mut Pointer, trigger: u32) {
     if bound(p, trigger) && !(*p).server.is_null() {
-        crate::input::gesture(&mut *(*p).server, trigger);
+        crate::state::Server::with((*p).server, |server| crate::input::gesture(server, trigger));
     }
 }
 

@@ -118,7 +118,8 @@ pub(crate) unsafe fn add_keyboard(
 unsafe extern "C" fn handle_key(userdata: *mut c_void, data: *mut c_void) {
     let kb = &*(userdata as *mut Keyboard);
     let event = &*(data as *mut wlr::wlr_keyboard_key_event);
-    let seat = (*kb.server).seat;
+    let (_held, server) = Server::enter(kb.server);
+    let seat = server.seat;
     // Bindings get it first (releases too: they end long presses). Matched
     // on the layout's level-0 keysym, so Mod+Shift+1 reads as '1' plus Shift,
     // not '!'. wlroots keycodes are xkb's minus 8.
@@ -131,13 +132,7 @@ unsafe extern "C" fn handle_key(userdata: *mut c_void, data: *mut c_void) {
     let pressed = event.state == wlr::wl_keyboard_key_state_WL_KEYBOARD_KEY_STATE_PRESSED;
     let mut handled = false;
     for i in 0..count.max(0) as usize {
-        if handle_keybinding(
-            &mut *kb.server,
-            *syms.add(i),
-            modifiers,
-            pressed,
-            kb.is_virtual,
-        ) {
+        if handle_keybinding(server, *syms.add(i), modifiers, pressed, kb.is_virtual) {
             handled = true;
         }
     }
@@ -150,14 +145,14 @@ unsafe extern "C" fn handle_key(userdata: *mut c_void, data: *mut c_void) {
 
 unsafe extern "C" fn handle_modifiers(userdata: *mut c_void, _data: *mut c_void) {
     let kb = &*(userdata as *mut Keyboard);
-    let seat = (*kb.server).seat;
+    let seat = Server::with(kb.server, |server| server.seat);
     wlr::wlr_seat_set_keyboard(seat, kb.keyboard);
     wlr::wlr_seat_keyboard_notify_modifiers(seat, &(*kb.keyboard).modifiers);
 }
 
 unsafe extern "C" fn handle_keyboard_destroy(userdata: *mut c_void, _data: *mut c_void) {
     let kb = Box::from_raw(userdata as *mut Keyboard);
-    let seat = (*kb.server).seat;
+    let seat = Server::with(kb.server, |server| server.seat);
     if wlr::wlr_seat_get_keyboard(seat) == kb.keyboard {
         wlr::wlr_seat_set_keyboard(seat, ptr::null_mut());
     }
