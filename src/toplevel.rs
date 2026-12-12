@@ -41,6 +41,7 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
         subsurface_listener: ptr::null_mut(),
         subsurface_watches: Vec::new(),
         border: ptr::null_mut(),
+        anim: Default::default(),
     }));
 
     // Listen for its lifecycle so Rust can keep the window list current. We keep
@@ -318,10 +319,9 @@ pub(crate) unsafe fn place_floating_at(
         ScratchpadPosition::Center => (o.uy + (o.uh - h) / 2).max(o.uy + bw),
         ScratchpadPosition::Top => o.uy + bw,
     };
-    crate::scene::set_tree_position((*tl).scene_tree, x, y);
+    crate::anim::place(server, tl, crate::anim::Rect { x, y, w, h });
     wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
     crate::scene::set_tree_clip((*tl).scene_tree, 0, 0);
-    ((*tl).x, (*tl).y, (*tl).w, (*tl).h) = (x, y, w, h);
 }
 
 /// Clamp a floating window's position into the usable area of the output
@@ -427,10 +427,18 @@ pub(crate) unsafe fn apply_border(server: &Server, tl: *mut Toplevel) {
     } else {
         cfg.border_color_unfocused
     };
+    // Gliding, it goes round the box the window is drawn in, which only our
+    // renderer stretches the window's content to.
+    let size = if server.own_render.active() {
+        crate::anim::drawn_size(tl)
+    } else {
+        None
+    };
     crate::border::update(
         &mut (*tl).border,
         (*tl).scene_tree,
         (*tl).xdg_toplevel,
+        size,
         width,
         radius,
         (r, g, b),

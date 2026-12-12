@@ -179,18 +179,21 @@ unsafe extern "C" fn find_root_buffer(
 
 /// Bring the border of the window `xdg_toplevel` (whose scene tree is
 /// `scene_tree`) in line: `width` 0 hides it, as does the window being
-/// unmapped or fullscreen. `border` is the window's, made on first use.
+/// unmapped or fullscreen. It goes round the window's box, or round `size`
+/// instead while the window is drawn at another (`crate::anim`). `border` is
+/// the window's, made on first use.
 pub(crate) unsafe fn update(
     border: &mut *mut Border,
     scene_tree: *mut wlr::wlr_scene_tree,
     xdg_toplevel: *mut wlr::wlr_xdg_toplevel,
+    size: Option<(i32, i32)>,
     width: i32,
     radius: i32,
     color: (f32, f32, f32),
 ) {
     let root = (*(*xdg_toplevel).base).surface;
     let window_box = if width > 0 && (*root).mapped {
-        xdg_shell::window_box(xdg_toplevel)
+        xdg_shell::window_box(xdg_toplevel).map(|own| size.unwrap_or(own))
     } else {
         None
     };

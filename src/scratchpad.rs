@@ -188,6 +188,7 @@ unsafe fn hide(server: &mut Server, tl: *mut Toplevel) {
     detach(server, tl);
     // Nothing else will: refresh() only touches windows on a workspace.
     crate::scene::set_tree_enabled((*tl).scene_tree, false);
+    crate::anim::forget(tl);
     server.scratchpad_hidden.push(tl);
     refresh(server);
     // Keys go back to what is under it rather than to a hidden window.

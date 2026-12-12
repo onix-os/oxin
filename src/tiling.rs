@@ -31,6 +31,10 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
             // as it's shown. Cheap when there's nothing to catch up on.
             if visible {
                 crate::toplevel::apply_decorations(server, tl);
+            } else {
+                // Shown again, it appears in its place rather than gliding
+                // there from wherever it was.
+                crate::anim::forget(tl);
             }
         }
     }
@@ -44,14 +48,10 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
         }
 
         let place = |tl: *mut Toplevel, x: i32, y: i32, w: i32, h: i32| {
-            crate::scene::set_tree_position((*tl).scene_tree, x, y);
+            crate::anim::place(server, tl, crate::anim::Rect { x, y, w, h });
             wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
             // TEMP TEST: disabled to check if clip is cropping Firefox's content.
             // crate::scene::set_tree_clip((*tl).scene_tree, w, h);
-            (*tl).x = x;
-            (*tl).y = y;
-            (*tl).w = w;
-            (*tl).h = h;
         };
 
         // Three kinds of window: fullscreen ones cover the output's full box
@@ -70,7 +70,13 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
             .iter()
             .filter(|&&tl| (*tl).floating && !(*tl).fullscreen)
         {
-            crate::scene::set_tree_position((*tl).scene_tree, (*tl).x, (*tl).y);
+            let at = crate::anim::Rect {
+                x: (*tl).x,
+                y: (*tl).y,
+                w: (*tl).w,
+                h: (*tl).h,
+            };
+            crate::anim::place(server, tl, at);
         }
 
         if let Some(solo_tl) = ws.solo {
@@ -413,6 +419,7 @@ pub(crate) mod tests {
             subsurface_listener: ptr::null_mut(),
             subsurface_watches: Vec::new(),
             border: ptr::null_mut(),
+            anim: Default::default(),
         }))
     }
 

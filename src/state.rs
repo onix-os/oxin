@@ -363,6 +363,8 @@ pub(crate) struct Toplevel {
     pub(crate) subsurface_watches: Vec<*mut SubsurfaceWatch>,
     /// The window border (src/border.rs). Null until a border is first shown.
     pub(crate) border: *mut crate::border::Border,
+    /// Its glide to a new place, if it is on one (`crate::anim`).
+    pub(crate) anim: crate::anim::WindowAnim,
 }
 
 /// One subsurface of a window, watched so its own commits reapply the

@@ -248,6 +248,50 @@ impl Default for TileDrag {
     }
 }
 
+/// How long each kind of animation takes, in milliseconds; 0 turns that
+/// kind off (`oxin.animations`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Animations {
+    /// A window moving or resizing to its new place in the layout.
+    pub layout: u32,
+    /// A window appearing.
+    pub open: u32,
+    /// A window disappearing.
+    pub close: u32,
+    /// One workspace sliding out as another slides in.
+    pub workspace: u32,
+}
+
+impl Animations {
+    /// The longest any one may take, so a typo can't freeze the screen.
+    pub const MAX_MS: u32 = 5000;
+
+    /// `oxin.animations = true / false`: the defaults, or none at all.
+    pub fn all(on: bool) -> Self {
+        if on {
+            Self::default()
+        } else {
+            Animations {
+                layout: 0,
+                open: 0,
+                close: 0,
+                workspace: 0,
+            }
+        }
+    }
+}
+
+impl Default for Animations {
+    fn default() -> Self {
+        Animations {
+            layout: 200,
+            open: 150,
+            close: 150,
+            workspace: 250,
+        }
+    }
+}
+
 /// Parsed compositor configuration.
 #[derive(Debug, PartialEq)]
 pub struct Config {
@@ -313,6 +357,7 @@ pub struct Config {
     /// Whether Mod+right-drag on a tiled window moves its edges with the
     /// mouse (`oxin.tile_resize`). Off, the click reaches the app.
     pub tile_resize: bool,
+    pub animations: Animations,
 }
 
 impl Default for Config {
@@ -343,6 +388,7 @@ impl Default for Config {
             focus_follows_mouse: false,
             tile_drag: TileDrag::default(),
             tile_resize: true,
+            animations: Animations::default(),
         }
     }
 }

@@ -68,35 +68,58 @@ impl OutputGeom {
     }
 }
 
-/// A window to round: its root surface and its window box size, keyed by
-/// its scene tree (whose position is the box's top-left).
-type RoundedWindows = HashMap<usize, (*mut wlr::wlr_surface, i32, i32)>;
-
-/// Inside a rounded window's scene tree: its root surface, and its box in
-/// output-relative logical pixels.
-#[derive(Clone, Copy)]
-struct RoundCtx {
+/// A window this frame draws differently from how the scene has it: its
+/// root surface, its own box size, the size it is drawn at (another while
+/// it glides, `crate::anim`), and whether its corners are rounded.
+struct WindowDraw {
     surface: *mut wlr::wlr_surface,
-    logical: Rect,
+    size: (i32, i32),
+    drawn: (i32, i32),
+    round: bool,
 }
 
-/// The windows whose corners this frame rounds: tiled and floating ones,
-/// not fullscreen, with a size known. Popups, layers and borders are other
-/// scene nodes and never are.
-unsafe fn rounded_windows(server: &Server) -> RoundedWindows {
+/// Those windows, keyed by scene tree (whose position is the box's
+/// top-left).
+type Windows = HashMap<usize, WindowDraw>;
+
+/// Inside such a window's scene tree: its root surface, the tree's position
+/// in the layout, the box it is drawn in (output-relative logical pixels),
+/// how much its own surfaces are stretched to fill that, and whether its
+/// corners are rounded.
+#[derive(Clone, Copy)]
+struct WindowCtx {
+    surface: *mut wlr::wlr_surface,
+    origin: (i32, i32),
+    logical: Rect,
+    stretch: Option<(f64, f64)>,
+    round: bool,
+}
+
+/// The windows this frame rounds (tiled and floating ones, not fullscreen)
+/// or stretches (gliding ones), with a size known. Popups, layers and
+/// borders are other scene nodes and never are.
+unsafe fn windows(server: &Server) -> Windows {
     let mut windows = HashMap::new();
-    if server.config.corner_radius <= 0 {
-        return windows;
-    }
+    let rounding = server.config.corner_radius > 0;
     for ws in server.workspaces.values() {
         for &tl in &ws.windows {
-            if (*tl).fullscreen {
+            let Some(size) = crate::xdg_shell::window_box((*tl).xdg_toplevel) else {
+                continue;
+            };
+            let drawn = crate::anim::drawn_size(tl).unwrap_or(size);
+            let round = rounding && !(*tl).fullscreen;
+            if !round && drawn == size {
                 continue;
             }
-            if let Some((w, h)) = crate::xdg_shell::window_box((*tl).xdg_toplevel) {
-                let surface = crate::xdg_shell::surface((*tl).xdg_toplevel);
-                windows.insert((*tl).scene_tree as usize, (surface, w, h));
-            }
+            windows.insert(
+                (*tl).scene_tree as usize,
+                WindowDraw {
+                    surface: crate::xdg_shell::surface((*tl).xdg_toplevel),
+                    size,
+                    drawn,
+                    round,
+                },
+            );
         }
     }
     windows
@@ -167,19 +190,19 @@ unsafe fn texture_of(
 struct Walk<'a> {
     geom: &'a OutputGeom,
     bounds: Rect,
-    rounded: &'a RoundedWindows,
+    windows: &'a Windows,
 }
 
 /// Walk the scene from `node`, bottom to top, adding what is visible on this
-/// output. `x`, `y` is the parent's position in the layout; `round`, the
-/// rounded window the walk is inside of, if any.
+/// output. `x`, `y` is the parent's position in the layout; `window`, the
+/// rounded or stretched window the walk is inside of, if any.
 unsafe fn collect(
     server: &mut Server,
     node: *mut wlr::wlr_scene_node,
     x: i32,
     y: i32,
     walk: &Walk,
-    round: Option<RoundCtx>,
+    window: Option<WindowCtx>,
     items: &mut Vec<Item>,
 ) {
     if !(*node).enabled {
@@ -189,12 +212,20 @@ unsafe fn collect(
     let (x, y) = (x + (*node).x, y + (*node).y);
     match (*node).type_ {
         wlr::wlr_scene_node_type_WLR_SCENE_NODE_TREE => {
-            let round = match walk.rounded.get(&(node as usize)) {
-                Some(&(surface, w, h)) => Some(RoundCtx {
-                    surface,
-                    logical: Rect::new(x - geom.ox, y - geom.oy, w, h),
+            let window = match walk.windows.get(&(node as usize)) {
+                Some(w) => Some(WindowCtx {
+                    surface: w.surface,
+                    origin: (x, y),
+                    logical: Rect::new(x - geom.ox, y - geom.oy, w.drawn.0, w.drawn.1),
+                    stretch: (w.drawn != w.size).then(|| {
+                        (
+                            f64::from(w.drawn.0) / f64::from(w.size.0),
+                            f64::from(w.drawn.1) / f64::from(w.size.1),
+                        )
+                    }),
+                    round: w.round,
                 }),
-                None => round,
+                None => window,
             };
             let tree = node as *mut wlr::wlr_scene_tree;
             let head = ptr::addr_of_mut!((*tree).children);
@@ -203,7 +234,7 @@ unsafe fn collect(
                 // Read the next link first: nothing here unlinks, but it
                 // costs nothing to be safe.
                 let next = (*link).next;
-                collect(server, node_from_link(link), x, y, walk, round, items);
+                collect(server, node_from_link(link), x, y, walk, window, items);
                 link = next;
             }
         }
@@ -242,7 +273,26 @@ unsafe fn collect(
             } else {
                 (buf_w, buf_h)
             };
-            let logical = Rect::new(x - geom.ox, y - geom.oy, w, h);
+            // One of the window's own surfaces — the root or a subsurface,
+            // never a popup, whose root is itself.
+            let own = window.filter(|ctx| {
+                let ss = wlr::wlr_scene_surface_try_from_buffer(sb);
+                !ss.is_null() && wlr::wlr_surface_get_root_surface((*ss).surface) == ctx.surface
+            });
+            // Stretched, it keeps its place in the window, scaled with it.
+            let stretch = own.and_then(|ctx| ctx.stretch.map(|s| (ctx, s)));
+            let logical = match stretch {
+                Some((ctx, (sx, sy))) => {
+                    let scale = |v: i32, s: f64| (f64::from(v) * s).round() as i32;
+                    Rect::new(
+                        ctx.logical.x + scale(x - ctx.origin.0, sx),
+                        ctx.logical.y + scale(y - ctx.origin.1, sy),
+                        scale(w, sx),
+                        scale(h, sy),
+                    )
+                }
+                None => Rect::new(x - geom.ox, y - geom.oy, w, h),
+            };
             let dst = geom.to_buffer(&logical);
             if dst.intersect(bounds).is_none() {
                 return;
@@ -254,22 +304,16 @@ unsafe fn collect(
                 (0.0, 0.0, f64::from(tex.width), f64::from(tex.height))
             };
             let alpha = (*sb).opacity;
-            // One of a rounded window's own surfaces — the root or a
-            // subsurface, never a popup, whose root is itself.
-            let rounding = round.and_then(|ctx| {
-                let ss = wlr::wlr_scene_surface_try_from_buffer(sb);
-                if ss.is_null() || wlr::wlr_surface_get_root_surface((*ss).surface) != ctx.surface {
-                    return None;
-                }
-                Some(Rounding {
-                    rect: geom.to_buffer(&ctx.logical),
-                    radius: server.config.corner_radius as f32 * geom.scale,
-                })
+            let rounding = own.filter(|ctx| ctx.round).map(|ctx| Rounding {
+                rect: geom.to_buffer(&ctx.logical),
+                radius: server.config.corner_radius as f32 * geom.scale,
             });
             // As the scene's `scene_node_opaque_region`: nothing hides below
             // a translucent node; an opaque texture hides its whole box;
-            // otherwise the client's own opaque region does.
-            let opaque = if alpha != 1.0 {
+            // otherwise the client's own opaque region does. A stretched one
+            // claims to hide nothing, rather than scale the region too: it
+            // is only for the few frames of a glide.
+            let opaque = if alpha != 1.0 || stretch.is_some() {
                 Vec::new()
             } else if !tex.has_alpha {
                 vec![geom.to_buffer_inner(&logical)]
@@ -380,11 +424,11 @@ unsafe fn draw_into(
     };
     let bounds = Rect::new(0, 0, buf_w, buf_h);
 
-    let rounded = rounded_windows(server);
+    let windows = windows(server);
     let walk = Walk {
         geom: &geom,
         bounds,
-        rounded: &rounded,
+        windows: &windows,
     };
     let mut items = Vec::new();
     let root = ptr::addr_of_mut!((*server.scene).tree.node);

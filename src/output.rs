@@ -304,6 +304,8 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
             (false, false) => server.tree_normal,
         };
         (*tl).scene_tree = crate::xdg_shell::add_toplevel_tree(tree, (*tl).xdg_toplevel);
+        // A fresh tree starts at 0,0: nothing to glide from.
+        crate::anim::forget(tl);
         // The fresh tree's wlroots listeners now sit behind ours; masking
         // only works with ours last.
         crate::toplevel::reorder_listeners_after_scene_rebuild(tl);
@@ -340,6 +342,8 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
 unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
     let ctx = &*(userdata as *mut FrameCtx);
     let (_held, server) = Server::enter(ctx.server);
+    // Windows on their way somewhere move along first.
+    crate::anim::tick(server, std::time::Instant::now());
     if let Some(pos) = server
         .outputs
         .iter()

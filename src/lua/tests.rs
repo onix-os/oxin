@@ -475,6 +475,55 @@ mod settings {
     }
 
     #[test]
+    fn animations_are_on_by_default_and_each_kind_turns_off() {
+        use crate::config::Animations;
+        let cfg = load("").expect("loads");
+        assert_eq!(cfg.animations, Animations::default());
+        assert!(cfg.animations.layout > 0);
+
+        // A partial table keeps the rest; it reads back as written.
+        let cfg = load(
+            r#"
+                assert(oxin.animations.layout == 200)
+                oxin.animations = { layout = 0, workspace = 400 }
+                assert(oxin.animations.workspace == 400)
+            "#,
+        )
+        .expect("loads");
+        assert_eq!(
+            cfg.animations,
+            Animations {
+                layout: 0,
+                workspace: 400,
+                ..Animations::default()
+            }
+        );
+
+        let cfg = load("oxin.animations = false").expect("loads");
+        assert_eq!(cfg.animations, Animations::all(false));
+        let cfg = load("oxin.animations = false\noxin.animations = true").expect("loads");
+        assert_eq!(
+            cfg.animations,
+            Animations::default(),
+            "true is the defaults"
+        );
+
+        let err = load("oxin.animations = { layout = 9000 }").expect_err("too long");
+        assert!(err.contains("between 0 (off) and 5000"), "{err}");
+        let err = load("oxin.animations = { layout = -1 }").expect_err("negative");
+        assert!(err.contains("between 0 (off) and 5000"), "{err}");
+        let err = load("oxin.animations = { layout = 0.5 }").expect_err("a fraction");
+        assert!(err.contains("whole number"), "{err}");
+        let err = load("oxin.animations = { fade = 100 }").expect_err("unknown member");
+        assert!(
+            err.contains("fade") && err.contains("layout, open, close and workspace"),
+            "{err}"
+        );
+        let err = load("oxin.animations = 200").expect_err("a number");
+        assert!(err.contains("true or false"), "{err}");
+    }
+
+    #[test]
     fn tile_resize_is_on_by_default_and_a_boolean() {
         assert!(load("").expect("loads").tile_resize);
         let cfg = load(

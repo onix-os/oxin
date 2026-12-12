@@ -28,6 +28,10 @@ oxin.keyboard = {
 -- Keep the bottom gesture target but omit its training-wheel pill.
 oxin.gesture_handle = "hidden"
 
+-- No animations (Stage 36) until they have been measured on this GPU: the
+-- whole screen redraws every frame while one runs.
+oxin.animations = false
+
 -- Session shell and clients. Each starts once after 0xin's Wayland socket is
 -- ready; registration order is preserved.
 local function autostart(cmd)

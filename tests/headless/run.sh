@@ -12,6 +12,9 @@
 #   # variants: a b    run once per variant, with scenarios/<name>.<variant>.lua
 #   # gpu: ab          needs the GPU: runs with OXIN_RENDERER=wlroots and with
 #                      0xin's own renderer, then compares every screenshot
+#   # gpu: also        runs as usual, and with GPU=1 once more on 0xin's own
+#                      renderer, as <name>.own (the script sees
+#                      OXIN_RENDERER=own), for what only it draws
 #
 # GPU scenarios run only with GPU=1, on this machine's NVIDIA driver (the
 # recipe is in notes/running-and-verifying.md); without it they're skipped.
@@ -126,13 +129,24 @@ if [ ${#scenarios[@]} -eq 0 ]; then
 fi
 
 failed=0
+# Say how run $2, labelled $1, went.
+report() {
+    if grep -q "^FAIL" "$2/results"; then
+        echo "FAIL $1"
+        grep "^FAIL" "$2/results" | sed 's/^/     /'
+        failed=1
+    else
+        echo "ok   $1 ($(grep -c '^PASS' "$2/results") checks)"
+    fi
+}
+
 for name in "${scenarios[@]}"; do
     script=$here/scenarios/$name.sh
     [ -f "$script" ] || { echo "no scenario $name"; failed=1; continue; }
     outputs=$(header "$script" outputs)
     variants=$(header "$script" variants)
     gpu=$(header "$script" gpu)
-    if [ -n "$gpu" ] && [ "${GPU:-0}" != 1 ]; then
+    if [ "$gpu" = ab ] && [ "${GPU:-0}" != 1 ]; then
         echo "SKIP $name (needs GPU=1)"
         continue
     fi
@@ -148,12 +162,10 @@ for name in "${scenarios[@]}"; do
         else
             run_one "$dir" "$script" "${outputs:-1}" "$variant" ""
         fi
-        if grep -q "^FAIL" "$dir/results"; then
-            echo "FAIL $label"
-            grep "^FAIL" "$dir/results" | sed 's/^/     /'
-            failed=1
-        else
-            echo "ok   $label ($(grep -c '^PASS' "$dir/results") checks)"
+        report "$label" "$dir"
+        if [ "$gpu" = also ] && [ "${GPU:-0}" = 1 ]; then
+            run_one "$dir.own" "$script" "${outputs:-1}" "$variant" own
+            report "$label.own" "$dir.own"
         fi
     done
 done

@@ -60,8 +60,8 @@ unsafe fn nudge_floating(server: &mut Server, tl: *mut Toplevel, dir: Direction)
         Direction::Down => y += NUDGE_STEP,
     }
     let (x, y) = clamp_floating(server, tl, x, y);
-    crate::scene::set_tree_position((*tl).scene_tree, x, y);
-    ((*tl).x, (*tl).y) = (x, y);
+    let (w, h) = ((*tl).w, (*tl).h);
+    crate::anim::place(server, tl, crate::anim::Rect { x, y, w, h });
 }
 
 /// Launch a program as a client of 0xin (inherits our WAYLAND_DISPLAY). Runs

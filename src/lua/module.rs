@@ -19,7 +19,7 @@
 use luna::{Callback, CallbackReturn, Context, Error, Execution, IntoValue, Table, Value};
 
 use crate::config::names::{mod_name, parse_mods};
-use crate::config::{Config, Direction, TileDrag, MOD_LOGO};
+use crate::config::{Animations, Config, Direction, TileDrag, MOD_LOGO};
 
 use super::host::with_setting_target;
 
@@ -40,6 +40,7 @@ const SETTINGS: &[&str] = &[
     "focus_follows_mouse",
     "tile_drag",
     "tile_resize",
+    "animations",
     "gesture_handle",
     "keyboard",
     "shortcuts_inhibit",
@@ -205,7 +206,26 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
     tile_drag.set(ctx, "sides", sides.into_value(ctx))?;
     tile_drag.set(ctx, "replace", cfg.tile_drag.replace)?;
     oxin.set_raw(&ctx, "tile_drag".into_value(ctx), tile_drag.into_value(ctx))?;
+    let animations = Table::new(&ctx);
+    for (kind, ms) in animation_kinds(&cfg.animations) {
+        animations.set(ctx, kind, i64::from(ms))?;
+    }
+    oxin.set_raw(
+        &ctx,
+        "animations".into_value(ctx),
+        animations.into_value(ctx),
+    )?;
     Ok(())
+}
+
+/// `oxin.animations`' members, by name.
+fn animation_kinds(a: &Animations) -> [(&'static str, u32); 4] {
+    [
+        ("layout", a.layout),
+        ("open", a.open),
+        ("close", a.close),
+        ("workspace", a.workspace),
+    ]
 }
 
 /// Write one setting into the staged config, or say why it could not be.
@@ -370,6 +390,45 @@ fn apply<'gc>(
                 other => {
                     return Err(format!(
                         "oxin.tile_drag: expected a table, true or false, got {}",
+                        other.type_name()
+                    ))
+                }
+            };
+        }
+        "animations" => {
+            cfg.animations = match value {
+                Value::Boolean(on) => Animations::all(on),
+                Value::Table(t) => {
+                    // A partial table is fine, as for oxin.keyboard.
+                    let mut animations = cfg.animations;
+                    for (k, v) in t.iter(ctx) {
+                        let k = want_string("animations", k)?;
+                        let slot = match k.as_str() {
+                            "layout" => &mut animations.layout,
+                            "open" => &mut animations.open,
+                            "close" => &mut animations.close,
+                            "workspace" => &mut animations.workspace,
+                            other => {
+                                return Err(format!(
+                                    "oxin.animations has no {other:?}; it takes layout, open, \
+                                     close and workspace, each in milliseconds"
+                                ))
+                            }
+                        };
+                        let ms = want_integer(&format!("animations.{k}"), v)?;
+                        if !(0..=i64::from(Animations::MAX_MS)).contains(&ms) {
+                            return Err(format!(
+                                "oxin.animations.{k}: must be between 0 (off) and {} milliseconds",
+                                Animations::MAX_MS
+                            ));
+                        }
+                        *slot = ms as u32;
+                    }
+                    animations
+                }
+                other => {
+                    return Err(format!(
+                        "oxin.animations: expected a table, true or false, got {}",
                         other.type_name()
                     ))
                 }

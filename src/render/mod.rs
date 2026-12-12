@@ -145,7 +145,8 @@ unsafe extern "C" fn handle_buffer_destroy(userdata: *mut c_void, _data: *mut c_
 /// Whether a fullscreen window fills the output `scene_output` shows: then
 /// wlroots draws it, so the window's buffer can go to the screen directly.
 unsafe fn shows_fullscreen(server: &Server, scene_output: *mut wlr::wlr_scene_output) -> bool {
-    if server.locked {
+    // A window gliding into or out of fullscreen is drawn by us, stretched.
+    if server.locked || crate::anim::running(server) {
         return false;
     }
     let output = (*scene_output).output;

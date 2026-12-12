@@ -19,6 +19,7 @@ mod wlr {
     include!(concat!(env!("OUT_DIR"), "/wlr_bindings.rs"));
 }
 
+mod anim;
 mod border;
 mod config;
 mod config_watch;

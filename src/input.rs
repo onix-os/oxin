@@ -244,8 +244,9 @@ pub(crate) unsafe fn grab_motion(server: &mut Server, cx: f64, cy: f64) -> bool 
         }
         GrabMode::Move => {
             let (x, y) = clamp_floating(server, tl, server.grab_x + dx, server.grab_y + dy);
-            crate::scene::set_tree_position((*tl).scene_tree, x, y);
-            ((*tl).x, (*tl).y) = (x, y);
+            let (w, h) = ((*tl).w, (*tl).h);
+            // A grab is on, so it goes there at once.
+            crate::anim::place(server, tl, crate::anim::Rect { x, y, w, h });
             true
         }
         GrabMode::Resize => {
