@@ -47,3 +47,4 @@
 - [Stage 34 — All Rust](phases/stage-34-all-rust.md)
 - [Stage 35 — One Borrow of the Server](phases/stage-35-one-server-borrow.md)
 - [Stage 36 — Animations](phases/stage-36-animations.md)
+- [Stage 37 — A Special Workspace per Monitor](phases/stage-37-special-workspaces.md)

@@ -17,6 +17,9 @@ automatically to fill the screen instead of floating and overlapping.
 - **Workspaces the Hyprland way** — made on demand (any number, not a fixed nine) and
   dropped when empty; switch between them and move windows across them from the
   keyboard, and the window takes you along unless you ask it not to.
+- **A special workspace per monitor** — `Mod+A` opens it over whatever that monitor
+  shows, dimmed behind it, and closes it again; `Mod+Shift+A` moves a window in, or
+  back out.
 - **Multi-monitor** with **focus-follows-monitor** — each workspace belongs to one
   monitor, and switching to one on another monitor moves focus there. A monitor
   plugged in gets a fresh workspace; one unplugged hands its workspaces to the
@@ -230,6 +233,8 @@ main session. More detail and verification recipes are in
 | `Mod + right-drag`  | Resize a floating window; move a tiled one's edges |
 | `Mod + 1…9`         | Switch to workspace 1–9             |
 | `Mod + Shift + 1…9` | Move focused window to workspace 1–9 |
+| `Mod + A`           | Open or close this monitor's special workspace |
+| `Mod + Shift + A`   | Move the focused window into the special workspace, or back out |
 | `Ctrl + Alt + Escape` | Pass every key to the focused window, or take them back ([remote desktops](#remote-desktop)) |
 | `Ctrl + Alt + F1…F12` | Switch virtual terminal           |
 
@@ -278,8 +283,9 @@ for i = 1, 9 do
   oxin.keys["MOD+" .. i]       = oxin.action.workspace(i)
   oxin.keys["MOD+SHIFT+" .. i] = oxin.action.move_to_workspace(i)
 end
--- Moving a window takes you along, as in Hyprland; this one stays put.
-oxin.keys["MOD+CTRL+1"] = oxin.action.move_to_workspace(1, { follow = false })
+-- Moving a window takes you along, as in Hyprland; these stay put.
+oxin.keys["MOD+CTRL+1"]     = oxin.action.move_to_workspace(1, { follow = false })
+oxin.keys["MOD+CTRL+Right"] = oxin.action.move_to_workspace_next({ follow = false })
 
 -- A chord can have both a tap and a hold; they are separate tables.
 oxin.keys["XF86PowerOff"] = oxin.action.spawn("swaylock")
@@ -363,6 +369,33 @@ a drop-down is full width and 40% high. Closing it (`Mod+Q`, or its program
 exiting) ends it, and the next press starts a fresh one. Any number can be
 defined, and gestures can toggle them too; `0xinctl scratchpad term` does the
 same from a script or a bar.
+
+### Special workspaces
+
+Every monitor has a special workspace, like Hyprland's `special` but one per
+monitor. `Mod + A` opens it over whatever that monitor shows, which stays in view
+behind it, dimmed, and closes it again. Bars and fullscreen windows dim too: it
+sits over everything but the lock screen and overlays. While it is open it is
+where you work on that monitor: new windows open in it, and focus, moves,
+fullscreen and solo act in it. The dimmed windows behind it can't be clicked until
+it closes. Switching that monitor to another workspace closes it.
+
+`Mod + Shift + A` moves the focused window into the special workspace, or, if it is
+in it, back to the workspace underneath. The special opens or closes with it, so
+you keep seeing the window, as `move_to_workspace` follows a window. To leave it
+as it is instead:
+
+```lua
+oxin.keys["MOD+a"]       = oxin.action.special                               -- the default
+oxin.keys["MOD+SHIFT+a"] = oxin.action.move_to_special                       -- the default: follows
+oxin.keys["MOD+CTRL+a"]  = oxin.action.move_to_special({ follow = false })   -- stays put
+```
+
+Each monitor's special is its own. When a monitor is unplugged, its special
+workspace's windows join the special workspace of the monitor that takes its
+workspaces, so none is out of reach. `0xinctl workspaces` lists one `special`
+line per monitor, `0xinctl windows` shows `special` as a window's workspace, and
+the event stream sends `special>>shown OUTPUT` and `special>>hidden OUTPUT`.
 
 ### Remote desktop
 
@@ -522,12 +555,18 @@ output HDMI-A-1 3
 workspace 1 occupied eDP-1
 workspace 2 occupied eDP-1
 workspace 3 empty HDMI-A-1
+special eDP-1 hidden occupied
+special HDMI-A-1 hidden empty
 ```
 
 Workspaces are made on demand and dropped when empty and off screen, so the
 numbers can have gaps, and only one that is on screen can be empty.
 
-List every window: its workspace (`-` for a hidden scratchpad), whether it is
+The `special` lines say whether each output's special workspace is open, and whether
+it has windows.
+
+List every window: its workspace (`special` for one in a special workspace, `-` for
+a hidden scratchpad), whether it is
 `tiled`, `floating`, `fullscreen` or `hidden`, whether it has keyboard focus,
 its app_id (`-` if none) and, for the rest of the line, its title:
 
@@ -549,6 +588,7 @@ with its argument after it. It does what a key bound to it would:
 0xinctl dispatch workspace 3
 0xinctl dispatch focus left
 0xinctl dispatch move_to_workspace 2 follow=false
+0xinctl dispatch move_to_workspace_next follow=false
 0xinctl dispatch spawn foot -e htop
 
 # Go to wherever Firefox is.

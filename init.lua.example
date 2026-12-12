@@ -130,12 +130,18 @@ oxin.keys["MOD+f"] = oxin.action.fullscreen
 oxin.keys["MOD+s"] = oxin.action.solo
 oxin.keys["MOD+v"] = oxin.action.float
 
+-- This monitor's special workspace: opened over what it shows, dimmed behind.
+oxin.keys["MOD+a"]       = oxin.action.special
+oxin.keys["MOD+SHIFT+a"] = oxin.action.move_to_special                       -- follows the window
+-- oxin.keys["MOD+SHIFT+a"] = oxin.action.move_to_special({ follow = false }) -- stays put
+
 -- Because this is a real language, nine workspace keys take two lines.
 -- Workspaces work as in Hyprland: one is made the first time you go to it,
 -- on the focused monitor, and dropped once it is empty and off screen, so
 -- any number works. Each belongs to one monitor; going to a workspace on
 -- another monitor moves focus there. Moving a window takes you along; add
--- `{ follow = false }` to stay where you are.
+-- `{ follow = false }` to stay where you are, as in
+-- `oxin.action.move_to_workspace_next({ follow = false })`.
 for i = 1, 9 do
   oxin.keys["MOD+" .. i]       = oxin.action.workspace(i)
   oxin.keys["MOD+SHIFT+" .. i] = oxin.action.move_to_workspace(i)
