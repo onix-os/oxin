@@ -442,6 +442,13 @@ Both families reach the same actions, so a config can bind the same behaviour to
 whichever device a machine has. Any touchpad gesture you do *not* bind is forwarded to
 the focused window, so an application's own pinch-to-zoom keeps working.
 
+A sideways touchpad swipe bound to `workspace_next`, `workspace_prev` or a workspace
+number on the same monitor doesn't wait for your fingers to lift: the workspace it
+leads to follows them into view, coming from the side its number puts it on, as it
+does from the keyboard. Let go past half-way and it switches; short of that, it
+slides back. This needs 0xin's own renderer; when wlroots draws, the swipe switches
+when it ends, as any other gesture.
+
 A config that raises is reported with its file and line and 0xin starts on the
 built-in defaults — it never refuses to start. `0xinctl config-error` repeats the
 message once you are in. A config that loops forever is stopped by a fuel budget

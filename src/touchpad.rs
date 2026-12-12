@@ -7,6 +7,11 @@
 //! gesture no binding wants goes to the focused client (a browser's
 //! pinch-to-zoom), through the pointer-gestures global.
 //!
+//! A sideways swipe bound to switching workspaces doesn't wait for the end:
+//! as soon as it is clearly sideways, the workspace it leads to follows the
+//! fingers into view, and letting go past half-way switches to it, short of
+//! that slides it back (`workspaces::swipe_start`).
+//!
 //! **Two fingers never arrive as a swipe.** libinput makes two fingers on a
 //! touchpad scrolling (axis events), so swipes start at three fingers and
 //! pinch is its own event type. That is why the triggers are their own
@@ -31,9 +36,25 @@ const SWIPE_MIN: f64 = 60.0;
 /// How much one axis must dominate for the swipe to be along it. Below this
 /// it was diagonal enough that guessing would be worse than ignoring it.
 const AXIS_RATIO: f64 = 1.5;
+/// Travel before a swipe is known to go sideways, and may start dragging a
+/// workspace into view. Short, so it follows the fingers almost at once.
+const DRAG_START: f64 = 20.0;
+/// Travel that drags a workspace all the way in. Half of it switches.
+const DRAG_FULL: f64 = 300.0;
 /// Scale change either side of 1 before a pinch is a pinch.
 const PINCH_IN: f64 = 0.8;
 const PINCH_OUT: f64 = 1.25;
+
+/// Whether the swipe in flight drags a workspace into view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drag {
+    /// Not far enough yet to tell which way it goes.
+    Undecided,
+    /// It does, for this trigger (left or right).
+    On(u32),
+    /// It doesn't: it runs its binding when it ends, if any.
+    Off,
+}
 
 pub(crate) struct Touchpad {
     /// The pointer-gestures global unclaimed gestures go out through; null
@@ -45,6 +66,7 @@ pub(crate) struct Touchpad {
     swipe_claimed: bool,
     pinch_claimed: bool,
     swipe: (f64, f64),
+    drag: Drag,
     pinch_scale: f64,
 }
 
@@ -55,6 +77,7 @@ impl Default for Touchpad {
             swipe_claimed: false,
             pinch_claimed: false,
             swipe: (0.0, 0.0),
+            drag: Drag::Undecided,
             pinch_scale: 1.0,
         }
     }
@@ -103,6 +126,33 @@ fn swipe_trigger(dx: f64, dy: f64) -> Option<u32> {
     }
 }
 
+/// Which way a swipe that has travelled (dx, dy) so far goes, for dragging:
+/// `Some(trigger)` once it is clearly left or right, `Some(None)` once it is
+/// clearly something else, None while it can't be told yet.
+fn sideways(dx: f64, dy: f64) -> Option<Option<u32>> {
+    let (adx, ady) = (dx.abs(), dy.abs());
+    if adx < DRAG_START && ady < DRAG_START {
+        None
+    } else if adx >= ady * AXIS_RATIO {
+        Some(Some(if dx < 0.0 {
+            PAD_THREE_LEFT
+        } else {
+            PAD_THREE_RIGHT
+        }))
+    } else if ady >= adx * AXIS_RATIO {
+        Some(None)
+    } else {
+        None
+    }
+}
+
+/// How far, 0 to 1, a sideways swipe for `trigger` that has travelled `dx`
+/// has dragged its workspace in. Back past where it started is 0.
+fn drag_progress(dx: f64, trigger: u32) -> f64 {
+    let along = if trigger == PAD_THREE_LEFT { -dx } else { dx };
+    (along / DRAG_FULL).clamp(0.0, 1.0)
+}
+
 /// The trigger a finished pinch at `scale` (relative to its start) is.
 fn pinch_trigger(scale: f64) -> Option<u32> {
     if scale <= PINCH_IN {
@@ -139,6 +189,7 @@ unsafe extern "C" fn handle_swipe_begin(userdata: *mut c_void, data: *mut c_void
         .any(|&t| bound(p, t));
     let pad = &mut (*p).touchpad;
     pad.swipe = (0.0, 0.0);
+    pad.drag = Drag::Undecided;
     pad.swipe_claimed = claimed;
     if !claimed && !pad.global.is_null() {
         wlr::wlr_pointer_gestures_v1_send_swipe_begin(
@@ -157,6 +208,7 @@ unsafe extern "C" fn handle_swipe_update(userdata: *mut c_void, data: *mut c_voi
     if pad.swipe_claimed {
         pad.swipe.0 += e.dx;
         pad.swipe.1 += e.dy;
+        drag(p);
     } else if !pad.global.is_null() {
         wlr::wlr_pointer_gestures_v1_send_swipe_update(
             pad.global,
@@ -165,6 +217,46 @@ unsafe extern "C" fn handle_swipe_update(userdata: *mut c_void, data: *mut c_voi
             e.dx,
             e.dy,
         );
+    }
+}
+
+/// Drag a workspace along with a claimed swipe, once it is clearly a
+/// sideways one bound to switching workspaces (`Drag`).
+unsafe fn drag(p: *mut Pointer) {
+    let server = (*p).server;
+    if server.is_null() {
+        return;
+    }
+    let pad = &mut (*p).touchpad;
+    let (dx, dy) = pad.swipe;
+    match pad.drag {
+        Drag::Undecided => match sideways(dx, dy) {
+            None => {}
+            Some(None) => pad.drag = Drag::Off,
+            Some(Some(trigger)) => {
+                let started = bound(p, trigger)
+                    && crate::state::Server::with(server, |server| {
+                        match crate::input::gesture_action(server, trigger) {
+                            Some(action) => crate::workspaces::swipe_start(server, &action),
+                            None => false,
+                        }
+                    });
+                (*p).touchpad.drag = if started {
+                    Drag::On(trigger)
+                } else {
+                    Drag::Off
+                };
+                if started {
+                    crate::state::Server::with(server, |server| {
+                        crate::workspaces::swipe_move(server, drag_progress(dx, trigger))
+                    });
+                }
+            }
+        },
+        Drag::On(trigger) => crate::state::Server::with(server, |server| {
+            crate::workspaces::swipe_move(server, drag_progress(dx, trigger))
+        }),
+        Drag::Off => {}
     }
 }
 
@@ -185,6 +277,17 @@ unsafe extern "C" fn handle_swipe_end(userdata: *mut c_void, data: *mut c_void) 
     }
     pad.swipe_claimed = false;
     let (dx, dy) = pad.swipe;
+    if let Drag::On(trigger) = std::mem::replace(&mut pad.drag, Drag::Undecided) {
+        // Past half-way switches; short of it, or cancelled (a finger added
+        // or lifted early), it goes back.
+        let switch = !e.cancelled && drag_progress(dx, trigger) >= 0.5;
+        if !(*p).server.is_null() {
+            crate::state::Server::with((*p).server, |server| {
+                crate::workspaces::swipe_end(server, switch)
+            });
+        }
+        return;
+    }
     if !e.cancelled {
         if let Some(trigger) = swipe_trigger(dx, dy) {
             fire(p, trigger);
@@ -293,6 +396,25 @@ mod tests {
         // Just under the 1.5 ratio either way.
         assert_eq!(swipe_trigger(149.0, 100.0), None);
         assert_eq!(swipe_trigger(150.0, 100.0), Some(PAD_THREE_RIGHT));
+    }
+
+    #[test]
+    fn a_swipe_drags_once_it_is_clearly_sideways() {
+        assert_eq!(sideways(-10.0, 5.0), None);
+        assert_eq!(sideways(-25.0, 5.0), Some(Some(PAD_THREE_LEFT)));
+        assert_eq!(sideways(30.0, -10.0), Some(Some(PAD_THREE_RIGHT)));
+        assert_eq!(sideways(5.0, 30.0), Some(None));
+        // Diagonal: wait and see.
+        assert_eq!(sideways(25.0, 25.0), None);
+    }
+
+    #[test]
+    fn a_drag_goes_from_nothing_to_all_the_way_in() {
+        assert_eq!(drag_progress(-150.0, PAD_THREE_LEFT), 0.5);
+        assert_eq!(drag_progress(150.0, PAD_THREE_RIGHT), 0.5);
+        assert_eq!(drag_progress(400.0, PAD_THREE_RIGHT), 1.0);
+        // Back past where it started.
+        assert_eq!(drag_progress(40.0, PAD_THREE_LEFT), 0.0);
     }
 
     #[test]

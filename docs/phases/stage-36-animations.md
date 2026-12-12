@@ -57,6 +57,17 @@ it for another frame.
   switch made while one is still sliding goes on from where things are. An
   output going away, or a workspace moving to another output, ends the
   slides at once.
+- **Workspace swipe.** A sideways three-finger touchpad swipe bound to
+  switching workspaces on the same monitor (`workspace_next`,
+  `workspace_prev`, a number) holds a slide part-way instead
+  (`workspaces::swipe_start`). As soon as the swipe is clearly sideways (20
+  units of travel), the workspace it leads to is shown and laid out, and
+  both follow the fingers: 300 units drag it all the way in. Letting go
+  past half-way switches through `workspaces::focus`, whose slide goes on
+  from where the fingers left it. Short of half-way, or when libinput
+  cancels the swipe, it slides back out. Either way, the time left is
+  scaled to the distance left. When wlroots draws, nothing is held, and the
+  swipe runs its binding when it ends, as before.
 
 ### What the renderer does
 
@@ -91,6 +102,12 @@ it.
   off while something moves.
 - **The phone has them off.** The FP5 profile sets `oxin.animations =
   false` until they have been measured there, because of the full redraws.
+- **No headless check for the swipe.** The headless backend has no
+  touchpad, and no protocol can fake one. The swipe was checked through a
+  throwaway control hook calling the same `swipe_*` functions, with
+  screenshots held at 30% and 70%, then released. The decision and distance
+  maths are unit-tested. Only a real touchpad checks the feel, and the
+  300-unit full distance is a guess until then.
 - **The tests have them off.** `tests/headless/base.lua` turns them off, so
   every other scenario sees the layout land at once. The `anim-*` scenarios
   turn on the one they test. The new `# gpu: also` header runs a scenario

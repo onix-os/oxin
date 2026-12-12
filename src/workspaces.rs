@@ -19,6 +19,7 @@
 //!
 //! Workspace numbers are 0-based in here and 1-based wherever a user sees one.
 
+use crate::config::Action;
 use crate::state::{Server, Toplevel, Workspace, MAX_WORKSPACE};
 use crate::tiling::{active_output, refresh, tree_track, tree_untrack};
 
@@ -312,6 +313,58 @@ pub(crate) unsafe fn focus(server: &mut Server, id: usize) {
     if from != id {
         crate::lua::run_workspace(server, from, id);
     }
+}
+
+/// Where `action`, bound to a sideways touchpad swipe, would take output
+/// `out`, if it switches the workspace shown there: the next or previous
+/// one, or a numbered one that is this output's or nobody's yet. A swipe
+/// drags that one into view (`swipe_start`).
+pub(crate) fn swipe_target(server: &Server, out: usize, action: &Action) -> Option<usize> {
+    let target = match action {
+        Action::WorkspaceNext => relative(server, out, true),
+        Action::WorkspacePrevious => relative(server, out, false),
+        Action::Workspace(id) if !matches!(owner(server, *id), Some(o) if o != out) => *id,
+        _ => return None,
+    };
+    (target != server.outputs[out].workspace).then_some(target)
+}
+
+/// A touchpad swipe bound to `action` starts to move sideways: drag the
+/// workspace it leads to into view on the focused output, following the
+/// fingers (`swipe_move`) until they lift (`swipe_end`). False when it
+/// leads to none there, or only wlroots draws, which can't keep it off the
+/// output next to it; the swipe then runs `action` when it ends, as before.
+pub(crate) unsafe fn swipe_start(server: &mut Server, action: &Action) -> bool {
+    if server.locked || server.outputs.is_empty() || !server.own_render.active() {
+        return false;
+    }
+    let out = active_output(server);
+    let Some(other) = swipe_target(server, out, action) else {
+        return false;
+    };
+    crate::anim::hold_start(server, out, other);
+    refresh(server);
+    true
+}
+
+/// The swipe has dragged its workspace `p` (0 to 1) of the way in.
+pub(crate) unsafe fn swipe_move(server: &mut Server, p: f64) {
+    crate::anim::hold_move(server, p);
+}
+
+/// The fingers lift: switch to the workspace the swipe dragged in when
+/// `switch`, or let it slide back out.
+pub(crate) unsafe fn swipe_end(server: &mut Server, switch: bool) {
+    let Some((out, other)) = crate::anim::held(server) else {
+        return;
+    };
+    // `focus` switches the focused output, which the cursor decides; a
+    // touchpad swipe doesn't move it, but something else might have.
+    if switch && out == active_output(server) {
+        focus(server, other);
+    }
+    // Unless the switch took it over, the held slide goes back.
+    crate::anim::let_go_back(server);
 }
 
 /// Move the focused window of the focused workspace to workspace `id`, made

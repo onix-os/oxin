@@ -22,6 +22,13 @@ pub(crate) unsafe fn gesture(server: &mut Server, raw_trigger: u32) {
     if server.locked {
         return;
     }
+    if let Some(action) = gesture_action(server, raw_trigger) {
+        dispatch_action(server, action);
+    }
+}
+
+/// The Action bound to a gesture, by trigger number.
+pub(crate) fn gesture_action(server: &Server, raw_trigger: u32) -> Option<Action> {
     let trigger = match raw_trigger {
         0 => GestureTrigger::BottomUp,
         1 => GestureTrigger::BottomDown,
@@ -51,18 +58,14 @@ pub(crate) unsafe fn gesture(server: &mut Server, raw_trigger: u32) {
         26 => GestureTrigger::PadThreeDown,
         27 => GestureTrigger::PadPinchIn,
         28 => GestureTrigger::PadPinchOut,
-        _ => return,
+        _ => return None,
     };
-    let action = server
+    server
         .config
         .gestures
         .iter()
         .find(|binding| binding.trigger == trigger)
-        .map(|binding| binding.action.clone());
-    let Some(action) = action else {
-        return;
-    };
-    dispatch_action(server, action);
+        .map(|binding| binding.action.clone())
 }
 
 /// An input device appeared (or came back after a VT switch).

@@ -43,8 +43,20 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
 
     let gap = server.config.gap;
     let bw = server.config.border_width;
-    for o in &server.outputs {
-        let ws = &server.workspaces[o.workspace];
+    // What each output shows, and what slides out of it or a swipe drags in
+    // (`crate::anim`), which must be where it belongs too.
+    let shown: Vec<(usize, usize)> = server
+        .outputs
+        .iter()
+        .enumerate()
+        .map(|(out, o)| (out, o.workspace))
+        .chain(crate::anim::sliding_out_on(server))
+        .collect();
+    for (out, wi) in shown {
+        let o = &server.outputs[out];
+        let Some(ws) = server.workspaces.get(wi) else {
+            continue;
+        };
         if ws.windows.is_empty() {
             continue;
         }

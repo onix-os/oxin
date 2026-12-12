@@ -27,7 +27,8 @@
 //! sideways by its workspace's `shift` on top of where it is drawn, and our
 //! renderer cuts them to the output's box so neither shows on the output
 //! next to it. wlroots can't cut them, so while it draws the switch is
-//! instant.
+//! instant. A touchpad swipe holds a slide part-way, at wherever the fingers
+//! are (`hold_start`, `hold_move`), until they lift.
 
 use std::os::raw::c_void;
 use std::time::Instant;
@@ -183,6 +184,37 @@ pub(crate) struct Slide {
     start: (i32, i32),
     end: (i32, i32),
     shift: (i32, i32),
+    /// Held by a swipe: `from` is what it drags into view, `to` what the
+    /// output still shows, and `shift` follows the fingers, not the clock.
+    held: bool,
+}
+
+/// Which side workspace `other` comes in from on an output showing
+/// `shown`: the right (1) when its number is higher, the left (-1) when
+/// lower.
+fn side(shown: usize, other: usize) -> i32 {
+    if other > shown {
+        1
+    } else {
+        -1
+    }
+}
+
+/// The shifts of a workspace dragged in from `side`, `p` of the way, and of
+/// the one it is pushing out, on an output `w` wide.
+fn held_shift(side: i32, p: f64, w: i32) -> (i32, i32) {
+    let at = |f: f64| (f64::from(side * w) * f).round() as i32;
+    (at(1.0 - p), at(-p))
+}
+
+/// `ms` for all of an output `w` wide, cut down to the `distance` left to
+/// go: what is half-way there already takes half as long.
+fn for_distance(ms: u32, distance: i32, w: i32) -> u32 {
+    if w <= 0 {
+        return ms;
+    }
+    let part = (f64::from(distance.abs()) / f64::from(w)).min(1.0);
+    (f64::from(ms) * part).round() as u32
 }
 
 /// A window's animation state.
@@ -390,18 +422,112 @@ pub(crate) unsafe fn slide(server: &mut Server, out: usize, from: usize, to: usi
         bounds,
         timer: Timer {
             start: Instant::now(),
-            ms,
+            ms: for_distance(ms, start.1, bounds.w),
         },
         start,
         end: (-dir * bounds.w, 0),
         shift: start,
+        held: false,
     });
     redraw_all(server);
 }
 
-/// Whether workspace `id` is sliding out of an output, and so still shown.
+/// A swipe starts to drag workspace `other` into view on output `out`, from
+/// the side its number puts it on (`hold_move` moves it). Run before
+/// `refresh`, which shows `other` and lays it out. What still slides on
+/// this output stops where it rests.
+pub(crate) unsafe fn hold_start(server: &mut Server, out: usize, other: usize) {
+    let output = server.outputs[out].wlr_output;
+    if let Some(i) = server.slides.iter().position(|s| s.output == output) {
+        let b = server.slides.remove(i);
+        shift_windows(server, b.from, 0);
+        shift_windows(server, b.to, 0);
+    }
+    let o = &server.outputs[out];
+    let bounds = Rect {
+        x: o.x,
+        y: o.y,
+        w: o.w,
+        h: o.h,
+    };
+    let shown = o.workspace;
+    let shift = held_shift(side(shown, other), 0.0, bounds.w);
+    server.slides.push(Slide {
+        output,
+        from: other,
+        to: shown,
+        bounds,
+        timer: Timer {
+            start: Instant::now(),
+            ms: 0,
+        },
+        start: shift,
+        end: shift,
+        shift,
+        held: true,
+    });
+}
+
+/// The swipe has dragged its workspace `p` (0 to 1) of the way in.
+pub(crate) unsafe fn hold_move(server: &mut Server, p: f64) {
+    let Some(s) = server.slides.iter_mut().find(|s| s.held) else {
+        return;
+    };
+    s.shift = held_shift(side(s.to, s.from), p, s.bounds.w);
+    let (from, to, shift) = (s.from, s.to, s.shift);
+    shift_windows(server, from, shift.0);
+    shift_windows(server, to, shift.1);
+    redraw_all(server);
+}
+
+/// The output a swipe holds a slide on, and the workspace it drags in.
+pub(crate) fn held(server: &Server) -> Option<(usize, usize)> {
+    let s = server.slides.iter().find(|s| s.held)?;
+    let out = server
+        .outputs
+        .iter()
+        .position(|o| o.wlr_output == s.output)?;
+    Some((out, s.from))
+}
+
+/// The swipe let go short of switching: what it dragged in slides back out,
+/// from where the fingers left it. (Switching is `workspaces::focus`, whose
+/// slide goes on from the held one.)
+pub(crate) unsafe fn let_go_back(server: &mut Server) {
+    let ms = server.config.animations.workspace;
+    let Some(s) = server.slides.iter_mut().find(|s| s.held) else {
+        return;
+    };
+    s.held = false;
+    s.start = s.shift;
+    s.end = (side(s.to, s.from) * s.bounds.w, 0);
+    s.timer = Timer {
+        start: Instant::now(),
+        ms: for_distance(ms, s.end.0 - s.start.0, s.bounds.w),
+    };
+    redraw_all(server);
+}
+
+/// Whether workspace `id` is sliding out of an output, or a swipe drags it
+/// in, and so still shown.
 pub(crate) fn sliding_out(server: &Server, id: usize) -> bool {
     server.slides.iter().any(|s| s.from == id)
+}
+
+/// Those workspaces, each with the output it is shown on, for `refresh` to
+/// lay out there.
+pub(crate) fn sliding_out_on(server: &Server) -> Vec<(usize, usize)> {
+    server
+        .slides
+        .iter()
+        .filter_map(|s| {
+            let out = server
+                .outputs
+                .iter()
+                .position(|o| o.wlr_output == s.output)?;
+            Some((out, s.from))
+        })
+        .collect()
 }
 
 /// End every slide now, everything where it rests: an output is going, or
@@ -576,6 +702,11 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
     let mut slid_out = Vec::new();
     let slides = std::mem::take(&mut server.slides);
     for mut s in slides {
+        // Moved by the fingers instead (`hold_move`).
+        if s.held {
+            server.slides.push(s);
+            continue;
+        }
         moved = true;
         let e = progress(s.timer.start, s.timer.ms, now);
         if e >= 1.0 {
@@ -756,6 +887,26 @@ mod tests {
                 zoom: CLOSE_ZOOM
             }
         );
+    }
+
+    #[test]
+    fn a_held_workspace_follows_the_fingers_in_from_its_side() {
+        // Coming in from the right: off screen, then half-way, then in.
+        assert_eq!(held_shift(1, 0.0, 1000), (1000, 0));
+        assert_eq!(held_shift(1, 0.5, 1000), (500, -500));
+        assert_eq!(held_shift(1, 1.0, 1000), (0, -1000));
+        // From the left, pushing the shown one right.
+        assert_eq!(held_shift(-1, 0.25, 1000), (-750, 250));
+        assert_eq!(side(2, 4), 1);
+        assert_eq!(side(2, 0), -1);
+    }
+
+    #[test]
+    fn what_is_part_way_there_takes_part_as_long() {
+        assert_eq!(for_distance(250, 1000, 1000), 250);
+        assert_eq!(for_distance(250, -500, 1000), 125);
+        assert_eq!(for_distance(250, 0, 1000), 0);
+        assert_eq!(for_distance(250, 3000, 1000), 250);
     }
 
     #[test]
