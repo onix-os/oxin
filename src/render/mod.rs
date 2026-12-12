@@ -24,8 +24,15 @@ pub(crate) struct OwnRenderer {
     enabled: bool,
     failed: bool,
     programs: Option<gl::Programs>,
-    textures: HashMap<usize, (*mut wlr::wlr_texture, *mut crate::wl::Listener)>,
+    /// In an allocation of its own: a buffer's destroy, which drops its
+    /// texture, comes from inside whatever code let go of the buffer, and
+    /// that code holds the `Server` this renderer is part of.
+    textures: *mut Textures,
 }
+
+/// Each of 0xin's own buffers' texture and the listener for its destroy,
+/// by buffer address.
+type Textures = HashMap<usize, (*mut wlr::wlr_texture, *mut crate::wl::Listener)>;
 
 impl OwnRenderer {
     /// In use on a GLES2 renderer, unless `OXIN_RENDERER=wlroots`.
@@ -54,7 +61,7 @@ impl OwnRenderer {
             enabled: false,
             failed: false,
             programs: None,
-            textures: HashMap::new(),
+            textures: Box::into_raw(Box::default()),
         }
     }
 
@@ -87,7 +94,7 @@ impl OwnRenderer {
         renderer: *mut wlr::wlr_renderer,
         buffer: *mut wlr::wlr_buffer,
     ) -> *mut wlr::wlr_texture {
-        if let Some((texture, _)) = self.textures.get(&(buffer as usize)) {
+        if let Some((texture, _)) = (*self.textures).get(&(buffer as usize)) {
             return *texture;
         }
         let texture = wlr::wlr_texture_from_buffer(renderer, buffer);
@@ -97,7 +104,7 @@ impl OwnRenderer {
         // wlroots emits a buffer's destroy with no data, so the listener
         // carries which buffer (and whose cache) it is about.
         let token = Box::into_raw(Box::new(DestroyToken {
-            renderer: self,
+            textures: self.textures,
             buffer: buffer as usize,
         }));
         let listener = crate::wl::listen(
@@ -105,21 +112,29 @@ impl OwnRenderer {
             handle_buffer_destroy,
             token as *mut c_void,
         );
-        self.textures.insert(buffer as usize, (texture, listener));
+        (*self.textures).insert(buffer as usize, (texture, listener));
         texture
+    }
+}
+
+impl Drop for OwnRenderer {
+    fn drop(&mut self) {
+        // SAFETY: made in `off` and freed only here. Its buffers' destroy
+        // listeners point into it, but a renderer goes away only with the
+        // `Server`, after the event loop has stopped.
+        drop(unsafe { Box::from_raw(self.textures) });
     }
 }
 
 /// What a buffer-destroy listener needs to drop that buffer's texture.
 struct DestroyToken {
-    renderer: *mut OwnRenderer,
+    textures: *mut Textures,
     buffer: usize,
 }
 
 unsafe extern "C" fn handle_buffer_destroy(userdata: *mut c_void, _data: *mut c_void) {
     let token = Box::from_raw(userdata as *mut DestroyToken);
-    let renderer = &mut *token.renderer;
-    if let Some((texture, listener)) = renderer.textures.remove(&token.buffer) {
+    if let Some((texture, listener)) = (*token.textures).remove(&token.buffer) {
         wlr::wlr_texture_destroy(texture);
         // wlroots requires the destroy listeners gone before it frees the
         // buffer; removing ourselves while the signal runs is allowed.
