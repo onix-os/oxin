@@ -284,6 +284,7 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
     // window, makes it present the surface's current buffer again. Hidden
     // scratchpads too: they are on no workspace, but their trees went stale
     // all the same.
+    crate::anim::drop_closing(server);
     let windows: Vec<*mut Toplevel> = server
         .workspaces
         .values()

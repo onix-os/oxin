@@ -70,7 +70,7 @@ impl OutputGeom {
 }
 
 /// A window this frame draws differently from how the scene has it: its
-/// root surface, its own box size, the size it is drawn at (another while
+/// root surface (null for a closing window's copy), its own box size, the size it is drawn at (another while
 /// it glides, `crate::anim`), whether its corners are rounded, and how it
 /// looks while it opens.
 struct WindowDraw {
@@ -152,6 +152,18 @@ unsafe fn windows(server: &Server) -> Windows {
                 },
             );
         }
+    }
+    for (tree, size, round, look) in crate::anim::closing(server) {
+        windows.insert(
+            tree as usize,
+            WindowDraw {
+                surface: ptr::null_mut(),
+                size,
+                drawn: size,
+                round,
+                look,
+            },
+        );
     }
     windows
 }
@@ -313,8 +325,12 @@ unsafe fn collect(
                 (buf_w, buf_h)
             };
             // One of the window's own surfaces — the root or a subsurface,
-            // never a popup, whose root is itself.
+            // never a popup, whose root is itself — or a closing window's
+            // copy of one.
             let own = window.filter(|ctx| {
+                if ctx.surface.is_null() {
+                    return crate::anim::is_own_surface_copy(sb);
+                }
                 let ss = wlr::wlr_scene_surface_try_from_buffer(sb);
                 !ss.is_null() && wlr::wlr_surface_get_root_surface((*ss).surface) == ctx.surface
             });

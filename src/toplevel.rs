@@ -701,6 +701,8 @@ unsafe extern "C" fn handle_unmap(userdata: *mut c_void, _data: *mut c_void) {
             ),
         );
     }
+    // Fade it out from where it is, before it leaves the layout.
+    crate::anim::close(server, tl);
     remove_window(server, tl);
     // Unmapped now, so this hides it: the window's own surfaces hide
     // themselves, but nothing hides the border's tree for us.

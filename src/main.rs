@@ -275,6 +275,7 @@ fn main() {
             scratchpad_spawning: Vec::new(),
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
+            closing: Vec::new(),
             tile_resize: state::TileResizeGrab::default(),
             drag_preview: std::ptr::null_mut(),
         };

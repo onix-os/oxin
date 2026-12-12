@@ -163,6 +163,8 @@ pub(crate) struct Server {
     /// Whether keys passing through to the focused window was last reported
     /// as on (`keybindings::report_pass_keys`), so only changes are.
     pub(crate) pass_keys_reported: bool,
+    /// Windows that have closed, still fading out (`crate::anim`).
+    pub(crate) closing: Vec<crate::anim::Closing>,
 }
 
 /// One workspace: an independent list of windows, its focused index, and the
