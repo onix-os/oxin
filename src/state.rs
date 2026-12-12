@@ -410,20 +410,50 @@ pub(crate) struct LockSurface {
 /// is undefined behaviour: the compiler may keep a field in a register
 /// across the call and never see the change. So code holding the `Server`
 /// must not make such a call, and a handler wlroots can reach that way must
-/// leave the `Server` alone (see docs/architecture.md).
+/// leave the `Server` alone (see docs/architecture.md). Debug builds check it
+/// here, aborting with both places; release builds check nothing.
 pub(crate) struct ServerBorrow(());
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static HELD_AT: std::cell::Cell<Option<&'static std::panic::Location<'static>>> =
+        const { std::cell::Cell::new(None) };
+}
 
 impl Server {
     /// Borrow the `Server` behind `ptr` for as long as the returned
     /// `ServerBorrow` lives: `let (_held, server) = Server::enter(ptr);`.
+    #[track_caller]
     pub(crate) unsafe fn enter<'a>(ptr: *mut Server) -> (ServerBorrow, &'a mut Server) {
+        #[cfg(debug_assertions)]
+        {
+            let here = std::panic::Location::caller();
+            HELD_AT.with(|held| {
+                if let Some(first) = held.get() {
+                    eprintln!(
+                        "0xin: BUG: the compositor state borrowed at {here} while {first} \
+                         still holds it; a wlroots call made with it held came back here"
+                    );
+                    std::process::abort();
+                }
+                held.set(Some(here));
+            });
+        }
         (ServerBorrow(()), &mut *ptr)
     }
 
     /// `f` with the `Server` behind `ptr` borrowed (see `enter`), for a
     /// borrow that should end as soon as the call does.
+    #[track_caller]
     pub(crate) unsafe fn with<R>(ptr: *mut Server, f: impl FnOnce(&mut Server) -> R) -> R {
         let (_held, server) = Server::enter(ptr);
         f(server)
+    }
+}
+
+impl Drop for ServerBorrow {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        HELD_AT.with(|held| held.set(None));
     }
 }
