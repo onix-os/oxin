@@ -29,6 +29,9 @@ automatically to fill the screen instead of floating and overlapping.
   reported with its line and 0xin starts on defaults anyway.
 - **Plugins** — a neovim-shaped runtimepath (`plugin/` runs, `lua/` is required,
   `after/` last), so config somebody else wrote drops in as a directory.
+- **Animations** — windows glide to their new place when the tiles change, fade and
+  grow in as they open and shrink out as they close, and workspaces slide in and out
+  (`oxin.animations`).
 - **Pointer + cursor** with click-to-focus, or focus-follows-mouse
   (`oxin.focus_follows_mouse = true`).
 - Runs real **xdg-shell apps** (terminals, browsers, …), with their **menus and
@@ -257,6 +260,7 @@ oxin.border_color_unfocused = { 0.25, 0.25, 0.25 }
 oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets focus
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
+oxin.animations = { layout = 200, open = 150, close = 150, workspace = 250 }  -- ms; 0 or false: off
 
 -- Explicit position for a named output (connector name, as logged:
 -- "output <name> online..."). Unlisted outputs keep auto-placement.
@@ -584,6 +588,18 @@ border's width on each side of its tile, so `gap` stays the space between two
 borders. Fullscreen windows have no border. The border is drawn by the scene
 graph rather than a shader, so it works on every renderer and costs nothing
 per frame. It only changes when a window resizes or focus moves.
+
+`animations` sets how long each animation takes, in milliseconds (at most
+5000): `layout` for a window gliding to its new place when the tiles change,
+its content stretched to the box on the way until the app redraws at its new
+size; `open` and `close` for a window fading and growing in, or fading and
+shrinking out; `workspace` for a switch sliding the old workspace out and the
+new one in. `0` turns one off, `oxin.animations = false` turns them all off,
+and `true` brings back the defaults. Fading, scaling, stretching, and keeping a
+sliding workspace off the monitor next to it need 0xin's own renderer, so when
+wlroots draws (see above) windows still glide, at their own size, and the rest
+is instant. Nothing animates while you drag a window, which follows the
+pointer. While something moves, every monitor redraws in full each frame.
 
 `focus_follows_mouse = true` gives keyboard focus to the window the pointer
 enters, as a click would. Only entering a *different* window counts, so moving

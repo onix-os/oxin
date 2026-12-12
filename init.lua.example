@@ -45,6 +45,11 @@ oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true 
 -- oxin.tile_drag = false                             -- off: Mod+click reaches the app
 oxin.tile_resize = true                 -- Mod+right-drag moves a tiled window's edges
 
+-- How long each animation takes, in milliseconds; 0 turns one off. Fading,
+-- scaling and sliding need 0xin's own (GLES2) renderer.
+oxin.animations = { layout = 200, open = 150, close = 150, workspace = 250 }
+-- oxin.animations = false                -- all off
+
 -- Touch: whether the bottom gesture target draws a visible pill.
 oxin.gesture_handle = "visible"         -- visible | hidden
 
