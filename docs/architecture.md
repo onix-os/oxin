@@ -46,14 +46,44 @@ header 0xin uses. The same `build.rs` generates the protocol headers that
 wlroots' own headers `#include` (xdg-shell, wlr-output-power,
 ext-image-copy-capture) with `wayland-scanner`.
 
-Most handlers get the `Server` as their userdata and rebuild `&mut Server`
-from it, as the C callbacks did. Input is the exception: the cursor is made
-before the `Server` exists, so its state (`cursor::Pointer`, with the touch
-and touchpad state inside) hangs off `wlr_cursor.data` and is handed the
-`Server` once there is one (`cursor::connect`). That state is only ever used
-through its raw pointer: a grab or a gesture runs policy code that can come
-straight back into the cursor (a re-tile rebases it), and a `&mut` held
-across that would be two at once.
+Most handlers get the `Server` as their userdata and borrow it from there
+with `Server::enter` (or `Server::with`, for a borrow that ends with one
+call). Input is the exception: the cursor is made before the `Server`
+exists, so its state (`cursor::Pointer`, with the touch and touchpad state
+inside) hangs off `wlr_cursor.data` and is handed the `Server` once there is
+one (`cursor::connect`). That state is only ever used through its raw
+pointer: a grab or a gesture runs policy code that can come straight back
+into the cursor (a re-tile rebases it), and a `&mut` held across that would
+be two at once.
+
+## One borrow of the `Server` at a time
+
+Some wlroots calls emit a signal straight back into 0xin before they return.
+Moving keyboard focus emits the seat's `focus_change`; adding a headless
+output emits the backend's `new_output`; destroying a layer surface runs its
+unmap and destroy. If the handler borrowed the `Server` while the code that
+made the call still held its `&mut Server`, there would be two `&mut` to one
+value. That is undefined behaviour: the compiler may keep a field in a
+register across the call, or move a store past it, and never see what the
+handler did. So:
+
+- **Code holding the `Server` doesn't make a call that can come back.** It
+  works out what to do with the `Server` borrowed, lets the borrow go, and
+  then makes the call (`control::respond` for `headless-output`,
+  `output::handle_output_destroy` for the layer surfaces it closes).
+- **A handler wlroots can reach that way leaves the `Server` alone.** It
+  queues the work on `crate::later`, which runs it as soon as the event loop
+  is idle: after the current event, before it waits for the next. The focus
+  handlers do this, and so do text-input updates.
+- **State such a handler does own lives outside the `Server`.** The
+  renderer's texture cache is its own allocation, because a buffer's destroy
+  comes from inside whatever code let go of the buffer. The cursor keeps its
+  own copy of whether a grab is on, so a warp never needs to ask.
+
+Debug builds check the first two: `Server::enter` aborts with both places
+when a second borrow is taken while one is live, and the headless suite runs
+a debug build. What it can't see is state reached some other way, such as
+the texture cache through a pointer of its own. Stage 35 has the history.
 
 Where things are: `src/xdg_shell.rs` has what 0xin reads from wlroots'
 toplevels and how popups get scene nodes and stay on screen;
@@ -77,6 +107,7 @@ input, gestures included.
 | `src/output.rs`, `input.rs`, `toplevel.rs`, `layer_shell.rs`, `keybindings.rs`, … | Per-concern policy modules, and one per protocol (`session_lock.rs`, `text_input.rs`, `decoration.rs`, …) |
 | `src/seat.rs`, `cursor.rs`, `touchpad.rs`, `touch.rs` | Keyboards, pointer, touchpad and touchscreen input, gestures included |
 | `src/wl.rs`              | Listening to wlroots signals; event-loop fd and timer sources       |
+| `src/later.rs`           | Work a handler leaves for once the current event is done            |
 | `build.rs`, `wrapper.h`  | The FFI pipeline: pkg-config, wayland-scanner, bindgen              |
 
 This division isn't fixed in stone — it's a rule of thumb refined while

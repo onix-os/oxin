@@ -45,3 +45,4 @@
 - [Stage 32 — Workspaces the Hyprland Way](phases/stage-32-hyprland-workspaces.md)
 - [Stage 33 — Our Own Renderer](phases/stage-33-own-renderer.md)
 - [Stage 34 — All Rust](phases/stage-34-all-rust.md)
+- [Stage 35 — One Borrow of the Server](phases/stage-35-one-server-borrow.md)
