@@ -150,10 +150,11 @@ unsafe fn shows_fullscreen(server: &Server, scene_output: *mut wlr::wlr_scene_ou
         return false;
     }
     let output = (*scene_output).output;
-    let Some(o) = server.outputs.iter().find(|o| o.wlr_output == output) else {
+    let Some(out) = server.outputs.iter().position(|o| o.wlr_output == output) else {
         return false;
     };
-    server.workspaces[o.workspace]
+    // What is on top: an open special workspace, over a dimmed output.
+    server.workspaces[crate::workspaces::shown_on(server, out)]
         .windows
         .iter()
         .any(|&tl| (*tl).fullscreen)

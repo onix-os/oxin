@@ -18,9 +18,21 @@
 //! habit formed in one carries over to the other.
 //!
 //! Workspace numbers are 0-based in here and 1-based wherever a user sees one.
+//!
+//! **Each output has a special workspace too**, as Hyprland's `special` but
+//! one per monitor: one key opens it over whatever the output shows, which
+//! is dimmed behind it, and closes it again (`toggle_special`); another
+//! moves a window in or back out (`move_to_special`). Its windows paint in
+//! layers of their own above the output's (`toplevel::layer`). It is an
+//! ordinary `Workspace` marked `special`, numbered from `SPECIAL_BASE` so
+//! nothing a user types reaches it, made when first needed and dropped
+//! when empty and closed, like the others. While it is open, it is the
+//! focused output's workspace as far as every action is concerned
+//! (`tiling::active_workspace`): new windows open in it, focus and moves
+//! act in it. Switching the output to another workspace closes it.
 
 use crate::config::Action;
-use crate::state::{Server, Toplevel, Workspace, MAX_WORKSPACE};
+use crate::state::{Server, Toplevel, Workspace, MAX_WORKSPACE, SPECIAL_BASE};
 use crate::tiling::{active_output, refresh, tree_track, tree_untrack};
 
 /// The output workspace `id` belongs to, if it exists and that output is
@@ -41,6 +53,138 @@ pub(crate) fn ensure(server: &mut Server, id: usize, out: usize) {
     }
 }
 
+/// Output `out`'s special workspace, if it has been made.
+pub(crate) fn special_of(server: &Server, out: usize) -> Option<usize> {
+    let name = &server.outputs[out].name;
+    server
+        .workspaces
+        .iter()
+        .find(|(_, ws)| ws.special && &ws.monitor == name)
+        .map(|(id, _)| id)
+}
+
+/// Output `out`'s special workspace, made if it does not exist yet.
+pub(crate) fn ensure_special(server: &mut Server, out: usize) -> usize {
+    if let Some(id) = special_of(server, out) {
+        return id;
+    }
+    let id = (SPECIAL_BASE..usize::MAX)
+        .find(|&id| !server.workspaces.contains(id))
+        .unwrap_or(SPECIAL_BASE);
+    let mut ws = Workspace::new(
+        &server.outputs[out].name,
+        server.config.first_split_vertical,
+    );
+    ws.special = true;
+    server.workspaces.insert(id, ws);
+    id
+}
+
+/// What output `out` shows on top: its special workspace while that is
+/// open, otherwise its workspace.
+pub(crate) fn shown_on(server: &Server, out: usize) -> usize {
+    let o = &server.outputs[out];
+    if o.special_shown {
+        if let Some(id) = special_of(server, out) {
+            return id;
+        }
+    }
+    o.workspace
+}
+
+/// The output showing workspace `id`, as its workspace or as its open
+/// special one, if any does.
+pub(crate) fn showing(server: &Server, id: usize) -> Option<usize> {
+    (0..server.outputs.len()).find(|&out| {
+        server.outputs[out].workspace == id
+            || (server.outputs[out].special_shown && special_of(server, out) == Some(id))
+    })
+}
+
+/// How a user sees workspace `id`: its 1-based number, or `special`.
+pub(crate) fn label(server: &Server, id: usize) -> String {
+    match server.workspaces.get(id) {
+        Some(ws) if ws.special => "special".to_string(),
+        _ => (id + 1).to_string(),
+    }
+}
+
+/// Open or close output `out`'s special workspace, without refreshing:
+/// the caller does, and moves focus. Tells event listeners when it changes.
+unsafe fn set_special_shown(server: &mut Server, out: usize, on: bool) {
+    if server.outputs[out].special_shown == on {
+        return;
+    }
+    if on {
+        ensure_special(server, out);
+    }
+    server.outputs[out].special_shown = on;
+    let name = server.outputs[out].name.clone();
+    crate::events::emit(
+        server,
+        "special",
+        &format!("{} {name}", if on { "shown" } else { "hidden" }),
+    );
+}
+
+/// Open the focused output's special workspace over what it shows, or
+/// close it; keyboard focus goes to what is then on top.
+pub(crate) unsafe fn toggle_special(server: &mut Server) {
+    if server.outputs.is_empty() || server.locked {
+        return;
+    }
+    let out = active_output(server);
+    let on = !server.outputs[out].special_shown;
+    set_special_shown(server, out, on);
+    refresh(server);
+    focus_windows_of(server, shown_on(server, out));
+}
+
+/// Move the focused window into the focused output's special workspace,
+/// or, when it is in it, back to the workspace underneath. With `follow`,
+/// the special opens or closes to keep the window in view and focused;
+/// without, it stays as it is and focus stays behind.
+pub(crate) unsafe fn move_to_special(server: &mut Server, follow: bool) {
+    if server.outputs.is_empty() || server.locked {
+        return;
+    }
+    let out = active_output(server);
+    let from = shown_on(server, out);
+    let Some(&tl) = server.workspaces[from]
+        .windows
+        .get(server.workspaces[from].focused)
+    else {
+        return;
+    };
+    let into = !server.workspaces[from].special;
+    let to = if into {
+        ensure_special(server, out)
+    } else {
+        server.outputs[out].workspace
+    };
+    put_on(server, tl, to);
+    eprintln!("0xin: moved window to workspace {}", label(server, to));
+    if follow {
+        set_special_shown(server, out, into);
+    }
+    refresh(server);
+    focus_windows_of(server, shown_on(server, out));
+}
+
+/// Put `tl` on workspace `id` as its focused window: at the end of its
+/// window list, and of its split tree if it tiles. Showing it, and focus,
+/// are left to the caller.
+unsafe fn put_on(server: &mut Server, tl: *mut Toplevel, id: usize) {
+    let tiled = !(*tl).floating && !(*tl).fullscreen;
+    detach(server, tl);
+    let dst = &mut server.workspaces[id];
+    dst.windows.push(tl);
+    dst.focused = dst.windows.len() - 1;
+    if tiled {
+        tree_track(dst, tl);
+    }
+}
+
 /// The lowest number no workspace has.
 fn lowest_free(server: &Server) -> usize {
     (0..MAX_WORKSPACE)
@@ -53,7 +197,9 @@ fn lowest_free(server: &Server) -> usize {
 /// told to forget, so a later workspace reusing the number is not mistaken
 /// for it.
 pub(crate) fn prune(server: &mut Server) {
-    let shown: Vec<usize> = server.outputs.iter().map(|o| o.workspace).collect();
+    let shown: Vec<usize> = (0..server.outputs.len())
+        .flat_map(|out| [server.outputs[out].workspace, shown_on(server, out)])
+        .collect();
     let mut dropped = Vec::new();
     server.workspaces.retain(|id, ws| {
         let keep = !ws.windows.is_empty() || shown.contains(&id);
@@ -146,6 +292,12 @@ pub(crate) fn move_to_output(server: &mut Server, id: usize, to: usize, replace:
     }
     // SAFETY: windows in a workspace are live `Toplevel`s (see below).
     unsafe { crate::anim::end_slides(server) };
+    // An output has one special workspace: one arriving where there is one
+    // already gives it its windows (after they are carried over below).
+    let merge_into = server.workspaces[id]
+        .special
+        .then(|| special_of(server, to))
+        .flatten();
     if let Some(f) = from {
         if replace && server.outputs[f].workspace == id {
             let other = server
@@ -178,6 +330,14 @@ pub(crate) fn move_to_output(server: &mut Server, id: usize, to: usize, replace:
             }
         }
     }
+    if let Some(into) = merge_into {
+        let windows = server.workspaces[id].windows.clone();
+        for tl in windows {
+            // SAFETY: as above.
+            unsafe { put_on(server, tl, into) };
+        }
+        server.workspaces.remove(id);
+    }
 }
 
 /// A new output is in `server.outputs` at `out` and shows nothing yet; pick
@@ -198,7 +358,9 @@ pub(crate) fn output_connected(server: &mut Server, out: usize) {
             continue;
         }
         move_to_output(server, id, out, true);
-        if returning {
+        // A special workspace arriving where there is one already was merged
+        // into it, and is gone.
+        if returning && server.workspaces.contains(id) {
             server.workspaces[id].return_to = None;
         }
     }
@@ -289,7 +451,14 @@ pub(crate) unsafe fn focus(server: &mut Server, id: usize) {
             here
         }
     };
+    // Switching workspaces, even to the one under it, closes the special.
+    let closed = server.outputs[target].special_shown;
+    set_special_shown(server, target, false);
     if target == here && from == id {
+        if closed {
+            refresh(server);
+            focus_windows_of(server, id);
+        }
         return;
     }
     let before = server.outputs[target].workspace;
@@ -342,6 +511,8 @@ pub(crate) unsafe fn swipe_start(server: &mut Server, action: &Action) -> bool {
     let Some(other) = swipe_target(server, out, action) else {
         return false;
     };
+    // A switch closes the special workspace; so does starting one.
+    set_special_shown(server, out, false);
     crate::anim::hold_start(server, out, other);
     refresh(server);
     true
@@ -376,7 +547,7 @@ pub(crate) unsafe fn move_focused_window(server: &mut Server, id: usize, follow:
         return;
     }
     let here = active_output(server);
-    let from = server.outputs[here].workspace;
+    let from = shown_on(server, here);
     if id == from || server.workspaces[from].windows.is_empty() {
         return;
     }
@@ -384,15 +555,7 @@ pub(crate) unsafe fn move_focused_window(server: &mut Server, id: usize, follow:
 
     let src = &server.workspaces[from];
     let tl = src.windows[src.focused];
-    let tiled = !(*tl).floating && !(*tl).fullscreen;
-    detach(server, tl);
-
-    let dst = &mut server.workspaces[id];
-    dst.windows.push(tl);
-    dst.focused = dst.windows.len() - 1;
-    if tiled {
-        tree_track(dst, tl);
-    }
+    put_on(server, tl, id);
     if (*tl).floating && !(*tl).fullscreen {
         carry_floating_to(server, tl, here, id);
     }
@@ -461,6 +624,8 @@ mod tests {
             wallpaper: ptr::null_mut(),
             gesture_handle: ptr::null_mut(),
             lock_fallback: ptr::null_mut(),
+            special_shown: false,
+            dim: ptr::null_mut(),
             frame_ctx: ptr::null_mut(),
             repaint_frames: REPAINT_FRAMES,
         }
@@ -686,6 +851,74 @@ mod tests {
 
             // On no workspace (a hidden scratchpad): nothing to do.
             assert_eq!(detach(&mut s, a), None);
+        }
+    }
+
+    #[test]
+    fn each_output_has_one_special_workspace_kept_while_open() {
+        unsafe {
+            let mut s = empty();
+            plug(&mut s, "eDP-1", 0, 1000);
+            plug(&mut s, "HDMI-A-1", 1000, 1000);
+            let a = ensure_special(&mut s, 0);
+            let b = ensure_special(&mut s, 1);
+            assert!(a >= SPECIAL_BASE && b >= SPECIAL_BASE && a != b);
+            assert_eq!(ensure_special(&mut s, 0), a);
+            assert_eq!(special_of(&s, 1), Some(b));
+            assert_eq!(label(&s, a), "special");
+            assert_eq!(label(&s, 0), "1");
+            // Closed: the output shows its own workspace.
+            assert_eq!(shown_on(&s, 0), 0);
+            assert_eq!(super::showing(&s, a), None);
+            // Open: it is on top, and empty is no reason to drop it.
+            s.outputs[0].special_shown = true;
+            assert_eq!(shown_on(&s, 0), a);
+            assert_eq!(super::showing(&s, a), Some(0));
+            prune(&mut s);
+            assert_eq!(special_of(&s, 0), Some(a));
+            // Closed and empty, it goes, as any workspace does.
+            assert_eq!(special_of(&s, 1), None);
+            s.outputs[0].special_shown = false;
+            prune(&mut s);
+            assert_eq!(special_of(&s, 0), None);
+        }
+    }
+
+    #[test]
+    fn an_unplugged_outputs_special_windows_join_the_others_special() {
+        unsafe {
+            let mut s = empty();
+            plug(&mut s, "eDP-1", 0, 1000);
+            plug(&mut s, "HDMI-A-1", 1000, 1000);
+            let a = ensure_special(&mut s, 0);
+            let b = ensure_special(&mut s, 1);
+            let on_a = add_window(&mut s, a);
+            let on_b = add_window(&mut s, b);
+            (*on_a).floating = true;
+            (*on_b).floating = true;
+            unplug(&mut s, "HDMI-A-1");
+            // One special on the laptop, holding both.
+            assert_eq!(special_of(&s, 0), Some(a));
+            assert_eq!(s.workspaces[a].windows, [on_a, on_b]);
+            assert!(!s.workspaces.contains(b));
+        }
+    }
+
+    #[test]
+    fn an_unplugged_outputs_special_becomes_the_others_when_it_has_none() {
+        unsafe {
+            let mut s = empty();
+            plug(&mut s, "eDP-1", 0, 1000);
+            plug(&mut s, "HDMI-A-1", 1000, 1000);
+            let b = ensure_special(&mut s, 1);
+            let on_b = add_window(&mut s, b);
+            (*on_b).floating = true;
+            unplug(&mut s, "HDMI-A-1");
+            assert_eq!(special_of(&s, 0), Some(b));
+            // And back with the monitor.
+            plug(&mut s, "HDMI-A-1", 1000, 1000);
+            assert_eq!(special_of(&s, 1), Some(b));
+            assert_eq!(special_of(&s, 0), None);
         }
     }
 }

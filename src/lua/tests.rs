@@ -1060,7 +1060,7 @@ mod registrars {
         assert_eq!(find(GestureTrigger::BottomUp), Some(&Action::KeyboardShow));
         assert_eq!(
             find(GestureTrigger::ThreeLeft),
-            Some(&Action::MoveToWorkspacePrevious)
+            Some(&Action::MoveToWorkspacePrevious { follow: true })
         );
         assert_eq!(find(GestureTrigger::DoubleTap), Some(&Action::ToggleSolo));
     }
@@ -1285,6 +1285,72 @@ mod registrars {
         assert_eq!(bind_for(&cfg, MOD_LOGO, "a").cloned(), moving(true));
         assert_eq!(bind_for(&cfg, MOD_LOGO, "b").cloned(), moving(false));
         assert_eq!(bind_for(&cfg, MOD_LOGO, "c").cloned(), moving(true));
+    }
+
+    #[test]
+    fn the_special_workspace_has_its_keys_and_a_move_that_can_stay_put() {
+        let cfg = load(
+            r#"
+                oxin.keys["MOD+x"] = oxin.action.special
+                oxin.keys["MOD+y"] = oxin.action.move_to_special
+                oxin.keys["MOD+z"] = oxin.action.move_to_special({ follow = false })
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            bind_for(&cfg, MOD_LOGO, "x").cloned(),
+            Some(Action::ToggleSpecial)
+        );
+        assert_eq!(
+            bind_for(&cfg, MOD_LOGO, "y").cloned(),
+            Some(Action::MoveToSpecial { follow: true })
+        );
+        assert_eq!(
+            bind_for(&cfg, MOD_LOGO, "z").cloned(),
+            Some(Action::MoveToSpecial { follow: false })
+        );
+        // Built in: Mod+A opens it, Mod+Shift+A moves the window.
+        let cfg = load("").unwrap();
+        assert_eq!(
+            bind_for(&cfg, MOD_LOGO, "a").cloned(),
+            Some(Action::ToggleSpecial)
+        );
+        assert_eq!(
+            bind_for(&cfg, MOD_LOGO | MOD_SHIFT, "a").cloned(),
+            Some(Action::MoveToSpecial { follow: true })
+        );
+        let err = load(r#"oxin.keys["MOD+a"] = oxin.action.move_to_special({ folow = false })"#)
+            .unwrap_err();
+        assert!(err.contains("unknown option"), "{err}");
+    }
+
+    #[test]
+    fn moving_to_the_next_or_previous_workspace_can_stay_put_too() {
+        let cfg = load(
+            r#"
+                oxin.keys["MOD+a"] = oxin.action.move_to_workspace_next
+                oxin.keys["MOD+b"] = oxin.action.move_to_workspace_next({ follow = false })
+                oxin.keys["MOD+c"] = oxin.action.move_to_workspace_prev({ follow = false })
+                oxin.gestures["three-left"] = oxin.action.move_to_workspace_prev({ follow = false })
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            bind_for(&cfg, MOD_LOGO, "a").cloned(),
+            Some(Action::MoveToWorkspaceNext { follow: true })
+        );
+        assert_eq!(
+            bind_for(&cfg, MOD_LOGO, "b").cloned(),
+            Some(Action::MoveToWorkspaceNext { follow: false })
+        );
+        assert_eq!(
+            bind_for(&cfg, MOD_LOGO, "c").cloned(),
+            Some(Action::MoveToWorkspacePrevious { follow: false })
+        );
+        assert_eq!(
+            cfg.gestures[0].action,
+            Action::MoveToWorkspacePrevious { follow: false }
+        );
     }
 
     #[test]

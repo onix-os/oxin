@@ -174,6 +174,30 @@ unsafe extern "C" fn handle_subsurface_destroy(userdata: *mut c_void, _data: *mu
     drop(Box::from_raw(watch));
 }
 
+/// The scene layer `tl` paints in, for its state and its workspace: a
+/// special workspace's windows paint above everything of their output's
+/// own (`Server::tree_special_dim` and on).
+pub(crate) unsafe fn layer(server: &Server, tl: *mut Toplevel) -> *mut wlr::wlr_scene_tree {
+    let special = workspace_of(server, tl).is_some_and(|id| server.workspaces[id].special);
+    layer_for(server, tl, special)
+}
+
+/// `layer`, for a window known to be on a special workspace or not.
+pub(crate) unsafe fn layer_for(
+    server: &Server,
+    tl: *mut Toplevel,
+    special: bool,
+) -> *mut wlr::wlr_scene_tree {
+    match (special, (*tl).fullscreen, (*tl).floating) {
+        (false, true, _) => server.tree_fullscreen,
+        (false, false, true) => server.tree_floating,
+        (false, false, false) => server.tree_normal,
+        (true, true, _) => server.tree_special_fullscreen,
+        (true, false, true) => server.tree_special_floating,
+        (true, false, false) => server.tree_special_normal,
+    }
+}
+
 /// Put a window into or out of fullscreen: full output box, painted above
 /// layer-shell bars (the `tree_fullscreen` scene layer). Also answers the
 /// client — the protocol requires every state request to get a configure,
@@ -194,12 +218,7 @@ pub(crate) unsafe fn set_fullscreen(server: &mut Server, tl: *mut Toplevel, on: 
     }
     (*tl).fullscreen = on;
     wlr::wlr_xdg_toplevel_set_fullscreen((*tl).xdg_toplevel, on);
-    let tree = match (on, (*tl).floating) {
-        (true, _) => server.tree_fullscreen,
-        (false, true) => server.tree_floating,
-        (false, false) => server.tree_normal,
-    };
-    crate::scene::reparent_tree((*tl).scene_tree, tree);
+    crate::scene::reparent_tree((*tl).scene_tree, layer(server, tl));
     if !on && !(*tl).floating {
         if let Some(a) = ws_idx {
             tree_track(&mut server.workspaces[a], tl);
@@ -262,12 +281,7 @@ pub(crate) unsafe fn set_floating(server: &mut Server, tl: *mut Toplevel, on: bo
     }
     (*tl).floating = on;
     if !(*tl).fullscreen {
-        let tree = if on {
-            server.tree_floating
-        } else {
-            server.tree_normal
-        };
-        crate::scene::reparent_tree((*tl).scene_tree, tree);
+        crate::scene::reparent_tree((*tl).scene_tree, layer(server, tl));
     }
     if on {
         // The configured default floating size, centered — not the size it
@@ -337,7 +351,7 @@ pub(crate) unsafe fn clamp_floating(
     let Some(ws_idx) = workspace_of(server, tl) else {
         return (x, y);
     };
-    let Some(o) = server.outputs.iter().find(|o| o.workspace == ws_idx) else {
+    let Some(o) = crate::workspaces::showing(server, ws_idx).map(|out| &server.outputs[out]) else {
         return (x, y);
     };
     // Border included: it sits outside the window's own rect.
@@ -560,7 +574,7 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     let (mut w, mut h) = (0, 0); // 0,0 = client decides (no output to predict from)
     if !server.outputs.is_empty() {
         let o = &server.outputs[active_output(server)];
-        let ws = &server.workspaces[o.workspace];
+        let ws = &server.workspaces[active_workspace(server)];
         let tile = predict_tile_rect(ws, o.ux, o.uy, o.uw, o.uh, server.config.gap);
         (_, _, w, h) = inset_for_border(tile, server.config.border_width);
     }
@@ -614,7 +628,7 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     // otherwise show up as a visible tile-then-move.
     let rule = match scratchpad {
         Some(_) => None,
-        None => crate::lua::run_window(server, &window_record(tl, a)),
+        None => crate::lua::run_window(server, &window_record(server, tl, a)),
     };
     if let Some(rule) = rule {
         if let Some(float) = rule.float {
@@ -633,7 +647,9 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     }
 
     let here = active_output(server);
-    crate::workspaces::ensure(server, a, here);
+    if !server.workspaces.contains(a) || !server.workspaces[a].special {
+        crate::workspaces::ensure(server, a, here);
+    }
     if (*tl).floating {
         // Centred on the focused output above; a rule may have sent it to a
         // workspace that belongs to another one.
@@ -656,17 +672,17 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     }
     println!(
         "0xin: window mapped — ws {} now {} ({})",
-        a + 1,
+        crate::workspaces::label(server, a),
         server.workspaces[a].windows.len(),
         if (*tl).floating { "floating" } else { "tiled" }
     );
-    let record = window_record(tl, a);
+    let record = window_record(server, tl, a);
     crate::events::emit(
         server,
         "openwindow",
         &format!(
             "{} {} {} {}",
-            record.workspace,
+            crate::workspaces::label(server, a),
             if record.floating { "floating" } else { "tiled" },
             record.app_id.as_deref().unwrap_or(""),
             record.title.as_deref().unwrap_or(""),
@@ -690,7 +706,7 @@ unsafe extern "C" fn handle_unmap(userdata: *mut c_void, _data: *mut c_void) {
         .find(|(_, ws)| ws.windows.contains(&tl))
         .map(|(id, _)| id);
     if let Some(id) = owner {
-        let record = window_record(tl, id);
+        let record = window_record(server, tl, id);
         crate::events::emit(
             server,
             "closewindow",
@@ -765,15 +781,25 @@ unsafe fn remove_window(server: &mut Server, tl: *mut Toplevel) {
 }
 
 /// Describe a freshly-mapped window for `oxin.on.window`.
-unsafe fn window_record(tl: *mut Toplevel, workspace: usize) -> crate::lua::events::WindowRecord {
+unsafe fn window_record(
+    server: &Server,
+    tl: *mut Toplevel,
+    workspace: usize,
+) -> crate::lua::events::WindowRecord {
+    let special = server
+        .workspaces
+        .get(workspace)
+        .is_some_and(|ws| ws.special);
     let text = |p: *const std::os::raw::c_char| {
         (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
     };
     crate::lua::events::WindowRecord {
         app_id: text(crate::xdg_shell::app_id((*tl).xdg_toplevel)),
         title: text(crate::xdg_shell::title((*tl).xdg_toplevel)),
-        // 1-based, matching how a config numbers workspaces everywhere else.
-        workspace: workspace as i64 + 1,
+        // 1-based, matching how a config numbers workspaces everywhere else;
+        // a special workspace has no number.
+        workspace: (!special).then_some(workspace as i64 + 1),
+        special,
         floating: (*tl).floating,
     }
 }

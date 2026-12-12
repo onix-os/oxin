@@ -132,7 +132,7 @@ unsafe fn target_at(
     }
     // The cursor is at (x, y), so the output it is on is the active one.
     let out = &server.outputs[active_output(server)];
-    let id = out.workspace;
+    let id = crate::workspaces::shown_on(server, active_output(server));
     let ws = &server.workspaces[id];
     if ws.solo.is_some() {
         return None;

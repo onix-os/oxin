@@ -23,8 +23,16 @@ pub(crate) const PLAIN_ACTIONS: &[(&str, Action)] = &[
     ("focus_prev", Action::FocusPrev),
     ("workspace_next", Action::WorkspaceNext),
     ("workspace_prev", Action::WorkspacePrevious),
-    ("move_to_workspace_next", Action::MoveToWorkspaceNext),
-    ("move_to_workspace_prev", Action::MoveToWorkspacePrevious),
+    (
+        "move_to_workspace_next",
+        Action::MoveToWorkspaceNext { follow: true },
+    ),
+    (
+        "move_to_workspace_prev",
+        Action::MoveToWorkspacePrevious { follow: true },
+    ),
+    ("special", Action::ToggleSpecial),
+    ("move_to_special", Action::MoveToSpecial { follow: true }),
     ("keyboard_show", Action::KeyboardShow),
     ("keyboard_hide", Action::KeyboardHide),
     ("keyboard_toggle", Action::KeyboardToggle),
@@ -90,6 +98,23 @@ pub(crate) fn parse_action(text: &str) -> Result<Action, String> {
         Some((name, rest)) => (name, rest.trim()),
         None => (text, ""),
     };
+    // Plain, or with the one option the window moves take.
+    // Moves with no number: plain, or told to stay put.
+    let moving: Option<fn(bool) -> Action> = match name {
+        "move_to_special" => Some(|follow| Action::MoveToSpecial { follow }),
+        "move_to_workspace_next" => Some(|follow| Action::MoveToWorkspaceNext { follow }),
+        "move_to_workspace_prev" => Some(|follow| Action::MoveToWorkspacePrevious { follow }),
+        _ => None,
+    };
+    if let Some(make) = moving {
+        return match rest {
+            "" | "follow=true" => Ok(make(true)),
+            "follow=false" => Ok(make(false)),
+            _ => Err(format!(
+                "{name}: takes nothing, or follow=false, got {rest:?}"
+            )),
+        };
+    }
     if let Some((_, action)) = PLAIN_ACTIONS.iter().find(|(n, _)| *n == name) {
         if !rest.is_empty() {
             return Err(format!("{name} takes no argument, got {rest:?}"));
@@ -219,6 +244,23 @@ mod tests {
             })
         );
         assert_eq!(
+            parse_action("move_to_special"),
+            Ok(Action::MoveToSpecial { follow: true })
+        );
+        assert_eq!(
+            parse_action("move_to_special follow=false"),
+            Ok(Action::MoveToSpecial { follow: false })
+        );
+        assert_eq!(
+            parse_action("move_to_workspace_next"),
+            Ok(Action::MoveToWorkspaceNext { follow: true })
+        );
+        assert_eq!(
+            parse_action("move_to_workspace_prev follow=false"),
+            Ok(Action::MoveToWorkspacePrevious { follow: false })
+        );
+        assert_eq!(parse_action("special"), Ok(Action::ToggleSpecial));
+        assert_eq!(
             parse_action("move_to_workspace 2 follow=false"),
             Ok(Action::MoveToWorkspace {
                 workspace: 1,
@@ -251,6 +293,8 @@ mod tests {
         assert!(err("workspace x").contains("expected a workspace number"));
         assert!(err("workspace 0").contains("numbered from 1"));
         assert!(err("move_to_workspace 2 follow=no").contains("follow=false"));
+        assert!(err("move_to_special 2").contains("follow=false"));
+        assert!(err("move_to_workspace_next 2").contains("follow=false"));
         assert!(err("spawn").contains("needs an argument"));
     }
 }

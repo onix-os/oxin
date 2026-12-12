@@ -123,5 +123,16 @@ pub(crate) fn default_binds(modifier: u32) -> Vec<Bind> {
             },
         });
     }
+    // The focused output's special workspace, as Hyprland's `special`.
+    binds.push(Bind {
+        mods: m,
+        keysym: key("A"),
+        action: Action::ToggleSpecial,
+    });
+    binds.push(Bind {
+        mods: ms,
+        keysym: key("A"),
+        action: Action::MoveToSpecial { follow: true },
+    });
     binds
 }

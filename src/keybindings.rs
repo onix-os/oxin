@@ -422,18 +422,22 @@ pub(crate) unsafe fn dispatch_action(server: &mut Server, action: Action) {
         }
         // Hyprland's `r+1` / `r-1`: numbers on this output, new ones
         // included, skipping those another output has.
-        Action::MoveToWorkspaceNext | Action::MoveToWorkspacePrevious if n > 0 => {
-            let forward = matches!(action, Action::MoveToWorkspaceNext);
+        Action::MoveToWorkspaceNext { follow } | Action::MoveToWorkspacePrevious { follow }
+            if n > 0 =>
+        {
+            let forward = matches!(action, Action::MoveToWorkspaceNext { .. });
             let target = workspaces::relative(server, active_output(server), forward);
-            workspaces::move_focused_window(server, target, true);
+            workspaces::move_focused_window(server, target, follow);
         }
-        Action::MoveToWorkspaceNext | Action::MoveToWorkspacePrevious => {}
+        Action::MoveToWorkspaceNext { .. } | Action::MoveToWorkspacePrevious { .. } => {}
         Action::WorkspaceNext | Action::WorkspacePrevious if !server.outputs.is_empty() => {
             let forward = matches!(action, Action::WorkspaceNext);
             let target = workspaces::relative(server, active_output(server), forward);
             workspaces::focus(server, target);
         }
         Action::WorkspaceNext | Action::WorkspacePrevious => {}
+        Action::ToggleSpecial => workspaces::toggle_special(server),
+        Action::MoveToSpecial { follow } => workspaces::move_to_special(server, follow),
         Action::KeyboardShow => set_keyboard_visible(server, true),
         Action::KeyboardHide => set_keyboard_visible(server, false),
         Action::KeyboardToggle => set_keyboard_visible(server, !server.keyboard_visible),

@@ -15,10 +15,18 @@ use crate::wlr;
 /// workspaces or outputs.
 pub(crate) unsafe fn refresh(server: &mut Server) {
     crate::workspaces::prune(server);
-    // A window is visible iff its workspace is currently shown on some output.
+    // Each output's dim, over what it shows while its special workspace is
+    // open over that.
+    for o in &server.outputs {
+        if !o.dim.is_null() {
+            crate::scene::set_rect_enabled(o.dim, o.special_shown);
+        }
+    }
+    // A window is visible iff its workspace is currently shown on some output
+    // (an open special workspace too).
     for (wi, ws) in server.workspaces.iter() {
         // Or still sliding out of the output that showed it.
-        let shown = server.outputs.iter().any(|o| o.workspace == wi)
+        let shown = crate::workspaces::showing(server, wi).is_some()
             || crate::anim::sliding_out(server, wi);
         for &tl in &ws.windows {
             let visible = shown
@@ -27,6 +35,12 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
                     None => true,
                 };
             crate::scene::set_tree_enabled((*tl).scene_tree, visible);
+            // In the layer its workspace paints in: a window that moved to or
+            // from a special workspace changes layer here.
+            let layer = crate::toplevel::layer_for(server, tl, ws.special);
+            if !layer.is_null() && (*(*tl).scene_tree).node.parent != layer {
+                crate::scene::reparent_tree((*tl).scene_tree, layer);
+            }
             // Commits made while hidden left the client's own, unmasked
             // buffers in the scene (masking skips hidden trees), and a
             // rebuilt scene tree starts without opacity or masks — catch up
@@ -43,13 +57,16 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
 
     let gap = server.config.gap;
     let bw = server.config.border_width;
-    // What each output shows, and what slides out of it or a swipe drags in
-    // (`crate::anim`), which must be where it belongs too.
-    let shown: Vec<(usize, usize)> = server
-        .outputs
-        .iter()
-        .enumerate()
-        .map(|(out, o)| (out, o.workspace))
+    // What each output shows, its special workspace while open, and what
+    // slides out of it or a swipe drags in (`crate::anim`), which must be
+    // where it belongs too.
+    let shown: Vec<(usize, usize)> = (0..server.outputs.len())
+        .map(|out| (out, server.outputs[out].workspace))
+        .chain(
+            (0..server.outputs.len())
+                .filter(|&out| server.outputs[out].special_shown)
+                .map(|out| (out, crate::workspaces::shown_on(server, out))),
+        )
         .chain(crate::anim::sliding_out_on(server))
         .collect();
     for (out, wi) in shown {
@@ -342,9 +359,10 @@ pub(crate) unsafe fn active_output(server: &Server) -> usize {
         .unwrap_or(0)
 }
 
-/// The workspace currently displayed on the active (cursor's) output.
+/// The workspace on top on the active (cursor's) output: its special
+/// workspace while that is open, which every action then acts in.
 pub(crate) unsafe fn active_workspace(server: &Server) -> usize {
-    server.outputs[active_output(server)].workspace
+    crate::workspaces::shown_on(server, active_output(server))
 }
 
 #[cfg(test)]
@@ -460,6 +478,10 @@ pub(crate) mod tests {
             tree_floating: ptr::null_mut(),
             tree_layer_top: ptr::null_mut(),
             tree_fullscreen: ptr::null_mut(),
+            tree_special_dim: ptr::null_mut(),
+            tree_special_normal: ptr::null_mut(),
+            tree_special_floating: ptr::null_mut(),
+            tree_special_fullscreen: ptr::null_mut(),
             tree_layer_overlay: ptr::null_mut(),
             tree_session_lock: ptr::null_mut(),
             layers: Vec::new(),

@@ -25,6 +25,13 @@ expect "fullscreen" "$(windows)" "1 tiled unfocused one;1 tiled unfocused two;2 
 0xinctl dispatch fullscreen; sleep 0.3
 0xinctl dispatch move_to_workspace 3 follow=false; sleep 0.5
 expect "moved, not followed" "$(shown) $(windows)" "2 1 tiled unfocused one;1 tiled unfocused two;3 tiled unfocused three;"
+# The same for the next/previous number: stay put when told, else follow.
+0xinctl dispatch workspace 3; sleep 0.5
+0xinctl dispatch move_to_workspace_next follow=false; sleep 0.5
+expect "next, not followed" "$(shown) $(windows)" "3 1 tiled unfocused one;1 tiled unfocused two;4 tiled unfocused three;"
+0xinctl dispatch workspace 4; sleep 0.5
+0xinctl dispatch move_to_workspace_prev; sleep 0.5
+expect "previous, followed" "$(shown) $(windows)" "3 1 tiled unfocused one;1 tiled unfocused two;3 tiled focused three;"
 
 out=$(0xinctl dispatch clsoe 2>&1); status=$?
 expect "unknown action refused" "$status $(echo "$out" | grep -c 'no action "clsoe"')" "1 1"

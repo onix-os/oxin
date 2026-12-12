@@ -121,8 +121,9 @@ pub(crate) fn build<'gc>(ctx: Context<'gc>) -> Result<Table<'gc>, Error<'gc>> {
 pub(crate) struct WindowRecord {
     pub(crate) app_id: Option<String>,
     pub(crate) title: Option<String>,
-    /// 1-based, the way a config counts.
-    pub(crate) workspace: i64,
+    /// 1-based, the way a config counts; None on a special workspace.
+    pub(crate) workspace: Option<i64>,
+    pub(crate) special: bool,
     pub(crate) floating: bool,
 }
 
@@ -132,6 +133,7 @@ impl WindowRecord {
         t.set(ctx, "app_id", self.app_id.as_deref())?;
         t.set(ctx, "title", self.title.as_deref())?;
         t.set(ctx, "workspace", self.workspace)?;
+        t.set(ctx, "special", self.special)?;
         t.set(ctx, "floating", self.floating)?;
         Ok(t)
     }

@@ -15,6 +15,9 @@ use std::path::PathBuf;
 /// on demand, so this is only a bound on the number, not on how many exist —
 /// the same 32-bit limit Hyprland puts on workspace IDs.
 pub(crate) const MAX_WORKSPACE: usize = i32::MAX as usize;
+/// Special workspaces are numbered from here up, out of reach of any number
+/// a user can type.
+pub(crate) const SPECIAL_BASE: usize = MAX_WORKSPACE + 1;
 
 /// What an active pointer grab is doing to the grabbed floating window
 /// (Mod+left-drag moves, Mod+right-drag resizes).
@@ -79,6 +82,14 @@ pub(crate) struct Server {
     /// overlay (lock screens stay on top). Windows are reparented in and
     /// out of here as they enter/leave fullscreen.
     pub(crate) tree_fullscreen: *mut wlr::wlr_scene_tree,
+    /// Special workspaces (`crate::workspaces`), over everything their output
+    /// shows, bars and fullscreen windows included, but under overlay: first
+    /// each output's dim rect, then their tiled, floating and fullscreen
+    /// windows, each above the last.
+    pub(crate) tree_special_dim: *mut wlr::wlr_scene_tree,
+    pub(crate) tree_special_normal: *mut wlr::wlr_scene_tree,
+    pub(crate) tree_special_floating: *mut wlr::wlr_scene_tree,
+    pub(crate) tree_special_fullscreen: *mut wlr::wlr_scene_tree,
     pub(crate) tree_layer_overlay: *mut wlr::wlr_scene_tree,
     pub(crate) tree_session_lock: *mut wlr::wlr_scene_tree,
     /// Layer-shell surfaces (bars, panels, wallpaper) from any output.
@@ -193,6 +204,9 @@ pub(crate) struct Workspace {
     /// placement decision, so exiting restores the exact prior layout with
     /// no explicit restore step.
     pub(crate) solo: Option<*mut Toplevel>,
+    /// Its output's special workspace (`workspaces::special_of`), shown
+    /// over the rest when opened, rather than an ordinary numbered one.
+    pub(crate) special: bool,
 }
 
 impl Workspace {
@@ -205,6 +219,7 @@ impl Workspace {
             tree: None,
             first_split_vertical,
             solo: None,
+            special: false,
         }
     }
 }
@@ -218,6 +233,10 @@ impl Workspace {
 pub(crate) struct Workspaces(BTreeMap<usize, Workspace>);
 
 impl Workspaces {
+    pub(crate) fn remove(&mut self, id: usize) {
+        self.0.remove(&id);
+    }
+
     pub(crate) fn contains(&self, id: usize) -> bool {
         self.0.contains_key(&id)
     }
@@ -295,6 +314,10 @@ pub(crate) struct Output {
     pub(crate) uh: i32,
     /// The workspace on screen here; it always belongs to this output.
     pub(crate) workspace: usize,
+    /// Whether its special workspace is open over it (`workspaces`).
+    pub(crate) special_shown: bool,
+    /// Darkens what the output shows while its special workspace is open.
+    pub(crate) dim: *mut wlr::wlr_scene_rect,
     /// Listeners + background node + frame context to tear down on destroy.
     pub(crate) frame_listener: *mut crate::wl::Listener,
     pub(crate) destroy_listener: *mut crate::wl::Listener,

@@ -56,14 +56,28 @@ pub enum Action {
         follow: bool,
     },
     /// Move the focused window to the next/previous workspace number on this
-    /// output (Hyprland's `r+1` / `r-1`), and follow it.
-    MoveToWorkspaceNext,
-    MoveToWorkspacePrevious,
+    /// output (Hyprland's `r+1` / `r-1`). With `follow`, focus goes with it,
+    /// as for `MoveToWorkspace`.
+    MoveToWorkspaceNext {
+        follow: bool,
+    },
+    MoveToWorkspacePrevious {
+        follow: bool,
+    },
     /// Focus the next/previous workspace number on this output, new ones
     /// included, skipping those another output has (Hyprland's `r+1` /
     /// `r-1`).
     WorkspaceNext,
     WorkspacePrevious,
+    /// Show or hide the focused output's special workspace: its own windows
+    /// over everything the output shows, which is dimmed behind them.
+    ToggleSpecial,
+    /// Move the focused window into the focused output's special workspace,
+    /// or, from it, back to the workspace underneath. With `follow`, focus
+    /// goes with it: the special opens or closes to show it.
+    MoveToSpecial {
+        follow: bool,
+    },
     KeyboardShow,
     KeyboardHide,
     KeyboardToggle,

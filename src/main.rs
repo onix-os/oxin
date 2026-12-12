@@ -191,6 +191,11 @@ fn main() {
         let tree_layer_top = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         // Fullscreen windows paint over bars (layer top) but under overlay.
         let tree_fullscreen = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        // Special workspaces over all of that, still under overlay.
+        let tree_special_dim = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        let tree_special_normal = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        let tree_special_floating = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        let tree_special_fullscreen = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_layer_overlay = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         // Always last: compositor fallback + ext-session-lock surfaces must
         // cover applications and every shell layer while the session is locked.
@@ -232,6 +237,10 @@ fn main() {
             tree_floating,
             tree_layer_top,
             tree_fullscreen,
+            tree_special_dim,
+            tree_special_normal,
+            tree_special_floating,
+            tree_special_fullscreen,
             tree_layer_overlay,
             tree_session_lock,
             layers: Vec::new(),

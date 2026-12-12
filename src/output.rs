@@ -11,6 +11,10 @@ use std::mem::MaybeUninit;
 use std::os::raw::c_void;
 use std::ptr;
 
+/// How dark what an output shows gets while its special workspace is open
+/// over it: the dim rect's alpha.
+const SPECIAL_DIM: f32 = 0.3;
+
 /// The connector name (e.g. "eDP-1", "HDMI-A-1").
 unsafe fn output_name(output: *mut wlr::wlr_output) -> String {
     CStr::from_ptr((*output).name)
@@ -107,6 +111,16 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         (*output).height,
         [r, g, b, 1.0],
     );
+    // Off until the output's special workspace opens.
+    let dim = scene::add_rect(
+        server.tree_special_dim,
+        x,
+        y,
+        w,
+        h,
+        [0.0, 0.0, 0.0, SPECIAL_DIM],
+    );
+    scene::set_rect_enabled(dim, false);
     let wallpaper = wallpaper::create_for_output(server, x, y, w, h);
     // Phone profiles opt into a small compositor-owned handle. Its larger
     // invisible touch target is in src/touch.rs.
@@ -151,6 +165,8 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         // Chosen by `output_connected` below, which needs this output in the
         // list to hand workspaces to it.
         workspace: usize::MAX,
+        special_shown: false,
+        dim,
         frame_listener,
         destroy_listener,
         background,
@@ -234,6 +250,7 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
     wl::remove(o.frame_listener);
     wl::remove(o.destroy_listener);
     scene::destroy_rect(o.background);
+    scene::destroy_rect(o.dim);
     if !o.wallpaper.is_null() {
         scene::destroy_image(o.wallpaper);
     }
@@ -299,11 +316,7 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
         // Rebuild into the layer matching the window's state, so a
         // fullscreen window comes back above the bars (and a floating
         // one above the tiles), not under them.
-        let tree = match ((*tl).fullscreen, (*tl).floating) {
-            (true, _) => server.tree_fullscreen,
-            (false, true) => server.tree_floating,
-            (false, false) => server.tree_normal,
-        };
+        let tree = crate::toplevel::layer(server, tl);
         (*tl).scene_tree = crate::xdg_shell::add_toplevel_tree(tree, (*tl).xdg_toplevel);
         // A fresh tree starts at 0,0: nothing to glide from.
         crate::anim::forget(tl);
@@ -457,6 +470,8 @@ pub(crate) unsafe fn rotate(server: &mut Server, name: &str, transform: u32) -> 
         o.transform = transform;
         scene::set_rect_size(o.background, w, h);
         scene::set_rect_position(o.background, x, y);
+        scene::set_rect_size(o.dim, w, h);
+        scene::set_rect_position(o.dim, x, y);
         if !o.gesture_handle.is_null() {
             let (hx, hy) = gesture_handle_position(x, y, w, h);
             scene::set_rect_position(o.gesture_handle, hx, hy);
@@ -510,6 +525,8 @@ pub(crate) unsafe fn set_transform_for_lock(server: &mut Server, idx: usize, tra
         scene::set_rect_size(o.lock_fallback, w, h);
         scene::set_rect_position(o.lock_fallback, x, y);
     }
+    scene::set_rect_size(o.dim, w, h);
+    scene::set_rect_position(o.dim, x, y);
 }
 
 /// Add a headless output (`0xinctl headless-output add`): a monitor to test

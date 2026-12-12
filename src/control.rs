@@ -180,7 +180,9 @@ unsafe fn dispatch(server: &mut Server, request: &str) -> String {
 /// `workspace N occupied|empty OUTPUT` line per workspace that exists, in
 /// number order, naming the output it belongs to (1-indexed, matching
 /// `oxin.action.workspace(N)`). Workspaces are made on demand, so the numbers
-/// can have gaps, and only one that is on screen can be empty. Exempt from
+/// can have gaps, and only one that is on screen can be empty. Then a
+/// `special OUTPUT shown|hidden occupied|empty` line per output, for its
+/// special workspace. Exempt from
 /// the lock check above: unlike the mutating commands, showing workspace
 /// state isn't a lock-screen security concern.
 unsafe fn query_workspaces(server: &Server) -> String {
@@ -198,10 +200,29 @@ unsafe fn query_workspaces(server: &Server) -> String {
         } else {
             "occupied"
         };
+        // Its own kind of line, so a script reading numbers here gets one.
+        if workspace.special {
+            continue;
+        }
         out.push_str(&format!(
             "workspace {} {state} {}\n",
             id + 1,
             workspace.monitor
+        ));
+    }
+    // One per output: `special OUTPUT shown|hidden empty|occupied`.
+    for (out_idx, output) in server.outputs.iter().enumerate() {
+        let occupied = crate::workspaces::special_of(server, out_idx)
+            .is_some_and(|id| !server.workspaces[id].windows.is_empty());
+        out.push_str(&format!(
+            "special {} {} {}\n",
+            output.name,
+            if output.special_shown {
+                "shown"
+            } else {
+                "hidden"
+            },
+            if occupied { "occupied" } else { "empty" },
         ));
     }
     out
@@ -210,7 +231,8 @@ unsafe fn query_workspaces(server: &Server) -> String {
 /// One `window WORKSPACE STATE FOCUS APP_ID TITLE` line per window: by
 /// workspace number, each in its workspace's order, then hidden scratchpads.
 ///
-/// - WORKSPACE: 1-based, or `-` for a hidden scratchpad (on no workspace).
+/// - WORKSPACE: 1-based, `special` for one in an output's special workspace,
+///   or `-` for a hidden scratchpad (on no workspace).
 /// - STATE: `tiled`, `floating`, `fullscreen`, or `hidden` (a scratchpad).
 /// - FOCUS: `focused` for the one window with keyboard focus, else
 ///   `unfocused`.
@@ -241,7 +263,7 @@ unsafe fn window_line(server: &Server, tl: *mut Toplevel, workspace: Option<usiz
             CStr::from_ptr(p).to_string_lossy().into_owned()
         }
     };
-    let workspace = workspace.map_or("-".to_string(), |id| (id + 1).to_string());
+    let workspace = workspace.map_or("-".to_string(), |id| crate::workspaces::label(server, id));
     let state = if workspace == "-" {
         "hidden"
     } else if (*tl).fullscreen {

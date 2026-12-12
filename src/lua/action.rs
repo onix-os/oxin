@@ -64,6 +64,15 @@ pub(crate) fn build<'gc>(ctx: Context<'gc>) -> Result<Table<'gc>, Error<'gc>> {
 
     workspace_taking(ctx, action, "workspace", Action::Workspace)?;
     move_to_workspace(ctx, action)?;
+    follow_taking(ctx, action, "move_to_special", |follow| {
+        Action::MoveToSpecial { follow }
+    })?;
+    follow_taking(ctx, action, "move_to_workspace_next", |follow| {
+        Action::MoveToWorkspaceNext { follow }
+    })?;
+    follow_taking(ctx, action, "move_to_workspace_prev", |follow| {
+        Action::MoveToWorkspacePrevious { follow }
+    })?;
 
     // Reading a name that is not here is a mistake, not a `nil`.
     let meta = Table::new(&ctx);
@@ -146,6 +155,34 @@ fn workspace_taking<'gc>(
     Ok(())
 }
 
+/// A move that takes no number, `oxin.action.move_to_special` say: as the
+/// plain action it is, it follows the window; called,
+/// `oxin.action.move_to_special({ follow = false })`, it is the same move
+/// staying put. (A function would be a Lua binding when bound bare, doing
+/// nothing.)
+fn follow_taking<'gc>(
+    ctx: Context<'gc>,
+    action: Table<'gc>,
+    name: &'static str,
+    make: fn(bool) -> Action,
+) -> Result<(), Error<'gc>> {
+    let plain = UserData::new_static(&ctx, make(true));
+    let meta = Table::new(&ctx);
+    meta.set_field(
+        ctx,
+        "__call",
+        Callback::from_fn(&ctx, move |ctx, _, mut stack| {
+            let (_, options): (Value, Value) = stack.consume(ctx)?;
+            let follow = follow_option(ctx, name, options)?;
+            stack.replace(ctx, wrap(ctx, make(follow)));
+            Ok(CallbackReturn::Return)
+        }),
+    );
+    plain.set_metatable(ctx, Some(meta));
+    action.set_raw(&ctx, name.into_value(ctx), plain.into_value(ctx))?;
+    Ok(())
+}
+
 /// `oxin.action.move_to_workspace(3)` follows the window there, as Hyprland's
 /// `movetoworkspace` does; `oxin.action.move_to_workspace(3, { follow =
 /// false })` leaves it and stays, as its `movetoworkspacesilent` does.
@@ -158,47 +195,7 @@ fn move_to_workspace<'gc>(ctx: Context<'gc>, action: Table<'gc>) -> Result<(), E
             let (n, options): (i64, Value) = stack.consume(ctx)?;
             let workspace =
                 workspace_number(n).map_err(|m| raise(ctx, format!("oxin.action.{NAME}: {m}")))?;
-            let follow = match options {
-                Value::Nil => true,
-                Value::Table(t) => {
-                    // A misspelt option would otherwise be a silent default.
-                    for (key, _) in t.iter(ctx) {
-                        if !matches!(key, Value::String(s) if s.as_bytes() == b"follow") {
-                            return Err(raise(
-                                ctx,
-                                format!(
-                                    "oxin.action.{NAME}: unknown option {}; the only one is \
-                                     `follow`",
-                                    key.display()
-                                ),
-                            ));
-                        }
-                    }
-                    match t.get_value(ctx, "follow") {
-                        Value::Nil => true,
-                        Value::Boolean(b) => b,
-                        other => {
-                            return Err(raise(
-                                ctx,
-                                format!(
-                                    "oxin.action.{NAME}: follow must be true or false, got a {}",
-                                    other.type_name()
-                                ),
-                            ))
-                        }
-                    }
-                }
-                other => {
-                    return Err(raise(
-                        ctx,
-                        format!(
-                            "oxin.action.{NAME}: the second argument is an options table \
-                             ({{ follow = false }}), got a {}",
-                            other.type_name()
-                        ),
-                    ))
-                }
-            };
+            let follow = follow_option(ctx, NAME, options)?;
             stack.replace(
                 ctx,
                 wrap(ctx, Action::MoveToWorkspace { workspace, follow }),
@@ -207,6 +204,56 @@ fn move_to_workspace<'gc>(ctx: Context<'gc>, action: Table<'gc>) -> Result<(), E
         }),
     );
     Ok(())
+}
+
+/// The `{ follow = ... }` options table a window move takes: follow unless
+/// it says `follow = false`, and an error for anything else in it.
+fn follow_option<'gc>(
+    ctx: Context<'gc>,
+    name: &str,
+    options: Value<'gc>,
+) -> Result<bool, Error<'gc>> {
+    Ok(match options {
+        Value::Nil => true,
+        Value::Table(t) => {
+            // A misspelt option would otherwise be a silent default.
+            for (key, _) in t.iter(ctx) {
+                if !matches!(key, Value::String(s) if s.as_bytes() == b"follow") {
+                    return Err(raise(
+                        ctx,
+                        format!(
+                            "oxin.action.{name}: unknown option {}; the only one is \
+                             `follow`",
+                            key.display()
+                        ),
+                    ));
+                }
+            }
+            match t.get_value(ctx, "follow") {
+                Value::Nil => true,
+                Value::Boolean(b) => b,
+                other => {
+                    return Err(raise(
+                        ctx,
+                        format!(
+                            "oxin.action.{name}: follow must be true or false, got a {}",
+                            other.type_name()
+                        ),
+                    ))
+                }
+            }
+        }
+        other => {
+            return Err(raise(
+                ctx,
+                format!(
+                    "oxin.action.{name}: its options are a table ({{ follow = false }}), \
+                     got a {}",
+                    other.type_name()
+                ),
+            ))
+        }
+    })
 }
 
 fn raise<'gc>(ctx: Context<'gc>, message: String) -> Error<'gc> {

@@ -13,7 +13,7 @@ use crate::tiling::{refresh, tiled_position, workspace_of};
 
 /// The output showing workspace `id`, if it is on screen.
 fn output_showing(server: &Server, id: usize) -> Option<usize> {
-    server.outputs.iter().position(|o| o.workspace == id)
+    crate::workspaces::showing(server, id)
 }
 
 /// Begin resizing tiled window `tl` from the cursor at `(x, y)`. False — the
