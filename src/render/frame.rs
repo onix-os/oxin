@@ -14,6 +14,7 @@ use std::ptr;
 use super::geom::{box_transform, scale_box, scale_box_inner, Rect, Region, Transform};
 use super::gl::{self, GlTexture, Rounding, TextureDraw};
 
+use crate::anim::Look;
 use crate::state::Server;
 use crate::wlr;
 
@@ -70,12 +71,14 @@ impl OutputGeom {
 
 /// A window this frame draws differently from how the scene has it: its
 /// root surface, its own box size, the size it is drawn at (another while
-/// it glides, `crate::anim`), and whether its corners are rounded.
+/// it glides, `crate::anim`), whether its corners are rounded, and how it
+/// looks while it opens.
 struct WindowDraw {
     surface: *mut wlr::wlr_surface,
     size: (i32, i32),
     drawn: (i32, i32),
     round: bool,
+    look: Look,
 }
 
 /// Those windows, keyed by scene tree (whose position is the box's
@@ -84,8 +87,8 @@ type Windows = HashMap<usize, WindowDraw>;
 
 /// Inside such a window's scene tree: its root surface, the tree's position
 /// in the layout, the box it is drawn in (output-relative logical pixels),
-/// how much its own surfaces are stretched to fill that, and whether its
-/// corners are rounded.
+/// how much its own surfaces are stretched to fill that, whether its corners
+/// are rounded, and how it looks.
 #[derive(Clone, Copy)]
 struct WindowCtx {
     surface: *mut wlr::wlr_surface,
@@ -93,11 +96,37 @@ struct WindowCtx {
     logical: Rect,
     stretch: Option<(f64, f64)>,
     round: bool,
+    look: Look,
 }
 
-/// The windows this frame rounds (tiled and floating ones, not fullscreen)
-/// or stretches (gliding ones), with a size known. Popups, layers and
-/// borders are other scene nodes and never are.
+/// As it is: opaque and full size.
+const PLAIN: Look = Look {
+    alpha: 1.0,
+    zoom: 1.0,
+};
+
+impl WindowCtx {
+    /// `r`, output-relative logical, scaled with the window about the
+    /// centre of its box.
+    fn zoomed(&self, r: Rect) -> Rect {
+        if self.look.zoom == 1.0 {
+            return r;
+        }
+        let b = &self.logical;
+        let (cx, cy) = (
+            f64::from(b.x) + f64::from(b.w) / 2.0,
+            f64::from(b.y) + f64::from(b.h) / 2.0,
+        );
+        let at = |v: i32, c: f64| (c + (f64::from(v) - c) * self.look.zoom).round() as i32;
+        let (x1, y1) = (at(r.x, cx), at(r.y, cy));
+        Rect::new(x1, y1, at(r.x + r.w, cx) - x1, at(r.y + r.h, cy) - y1)
+    }
+}
+
+/// The windows this frame rounds (tiled and floating ones, not fullscreen),
+/// stretches (gliding ones) or fades and scales (opening ones), with a size
+/// known. Rounding and stretching are for the window's own surfaces: popups,
+/// layers and borders are other scene nodes and never are.
 unsafe fn windows(server: &Server) -> Windows {
     let mut windows = HashMap::new();
     let rounding = server.config.corner_radius > 0;
@@ -108,7 +137,8 @@ unsafe fn windows(server: &Server) -> Windows {
             };
             let drawn = crate::anim::drawn_size(tl).unwrap_or(size);
             let round = rounding && !(*tl).fullscreen;
-            if !round && drawn == size {
+            let look = crate::anim::look(tl);
+            if !round && drawn == size && look.is_none() {
                 continue;
             }
             windows.insert(
@@ -118,6 +148,7 @@ unsafe fn windows(server: &Server) -> Windows {
                     size,
                     drawn,
                     round,
+                    look: look.unwrap_or(PLAIN),
                 },
             );
         }
@@ -224,6 +255,7 @@ unsafe fn collect(
                         )
                     }),
                     round: w.round,
+                    look: w.look,
                 }),
                 None => window,
             };
@@ -243,18 +275,25 @@ unsafe fn collect(
             if rect.color[3] == 0.0 {
                 return;
             }
-            let logical = Rect::new(x - geom.ox, y - geom.oy, rect.width, rect.height);
+            let mut logical = Rect::new(x - geom.ox, y - geom.oy, rect.width, rect.height);
+            // Part of a window (its border) fades and scales with it.
+            let mut color = rect.color;
+            if let Some(ctx) = window {
+                logical = ctx.zoomed(logical);
+                // Scene colours are premultiplied.
+                color = color.map(|c| c * ctx.look.alpha);
+            }
             let dst = geom.to_buffer(&logical);
             if dst.intersect(bounds).is_none() {
                 return;
             }
-            let opaque = if rect.color[3] == 1.0 {
+            let opaque = if color[3] == 1.0 {
                 vec![geom.to_buffer_inner(&logical)]
             } else {
                 Vec::new()
             };
             items.push(Item {
-                kind: Kind::Rect(rect.color),
+                kind: Kind::Rect(color),
                 dst,
                 opaque,
                 clip: Region::default(),
@@ -293,6 +332,13 @@ unsafe fn collect(
                 }
                 None => Rect::new(x - geom.ox, y - geom.oy, w, h),
             };
+            // Anything in a window — its surfaces, border corners, menus —
+            // fades and scales with it.
+            let look = window.map_or(PLAIN, |ctx| ctx.look);
+            let logical = match window {
+                Some(ctx) => ctx.zoomed(logical),
+                None => logical,
+            };
             let dst = geom.to_buffer(&logical);
             if dst.intersect(bounds).is_none() {
                 return;
@@ -303,17 +349,17 @@ unsafe fn collect(
             } else {
                 (0.0, 0.0, f64::from(tex.width), f64::from(tex.height))
             };
-            let alpha = (*sb).opacity;
+            let alpha = (*sb).opacity * look.alpha;
             let rounding = own.filter(|ctx| ctx.round).map(|ctx| Rounding {
-                rect: geom.to_buffer(&ctx.logical),
-                radius: server.config.corner_radius as f32 * geom.scale,
+                rect: geom.to_buffer(&ctx.zoomed(ctx.logical)),
+                radius: server.config.corner_radius as f32 * geom.scale * look.zoom as f32,
             });
             // As the scene's `scene_node_opaque_region`: nothing hides below
             // a translucent node; an opaque texture hides its whole box;
-            // otherwise the client's own opaque region does. A stretched one
-            // claims to hide nothing, rather than scale the region too: it
-            // is only for the few frames of a glide.
-            let opaque = if alpha != 1.0 || stretch.is_some() {
+            // otherwise the client's own opaque region does. A stretched or
+            // scaled one claims to hide nothing, rather than scale the region
+            // too: it is only for the few frames of an animation.
+            let opaque = if alpha != 1.0 || stretch.is_some() || look.zoom != 1.0 {
                 Vec::new()
             } else if !tex.has_alpha {
                 vec![geom.to_buffer_inner(&logical)]

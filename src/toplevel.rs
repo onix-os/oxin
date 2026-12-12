@@ -644,6 +644,11 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
         tree_track(&mut server.workspaces[a], tl);
     }
     refresh(server);
+    // Fade and grow in, if it is on screen; a rule may have sent it to a
+    // workspace that isn't.
+    if (*(*tl).scene_tree).node.enabled {
+        crate::anim::open(server, tl);
+    }
     // Only focus it if it actually landed on the workspace we are looking at;
     // a rule may have sent it elsewhere.
     if a == active_workspace(server) {
