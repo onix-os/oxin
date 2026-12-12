@@ -165,6 +165,9 @@ pub(crate) struct Server {
     pub(crate) pass_keys_reported: bool,
     /// Windows that have closed, still fading out (`crate::anim`).
     pub(crate) closing: Vec<crate::anim::Closing>,
+    /// Workspace switches still sliding, at most one per output
+    /// (`crate::anim`).
+    pub(crate) slides: Vec<crate::anim::Slide>,
 }
 
 /// One workspace: an independent list of windows, its focused index, and the

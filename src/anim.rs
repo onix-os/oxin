@@ -1,6 +1,6 @@
 //! Animations: windows glide to a new place in the layout instead of
 //! jumping there, fade and grow in as they open, and fade and shrink out as
-//! they close (`oxin.animations`).
+//! they close; workspaces slide in and out (`oxin.animations`).
 //!
 //! Layout code says where a window goes (`place`); this module decides
 //! whether it gets there at once or over `oxin.animations.layout`
@@ -21,6 +21,13 @@
 //! fades out is a copy of its scene tree made the moment it went
 //! (`Closing`): new scene buffers holding the client's last buffers, which
 //! keeps them, and their textures, alive until the copy goes.
+//!
+//! A workspace switch on an output slides the old workspace out and the new
+//! one in (`Slide`): both are shown while it runs, every window shifted
+//! sideways by its workspace's `shift` on top of where it is drawn, and our
+//! renderer cuts them to the output's box so neither shows on the output
+//! next to it. wlroots can't cut them, so while it draws the switch is
+//! instant.
 
 use std::os::raw::c_void;
 use std::time::Instant;
@@ -161,6 +168,21 @@ pub(crate) fn closing(
 /// A copy is only drawn: the pointer goes through it to what is below.
 unsafe extern "C" fn no_input(_: *mut wlr::wlr_scene_buffer, _: *mut f64, _: *mut f64) -> bool {
     false
+}
+
+/// A workspace switch on one output: `from` slides out as `to` slides in.
+pub(crate) struct Slide {
+    output: *mut wlr::wlr_output,
+    from: usize,
+    to: usize,
+    /// The output's box, which both are cut to.
+    bounds: Rect,
+    timer: Timer,
+    /// How far right `from` and `to` are shifted at the start, at the end,
+    /// and now.
+    start: (i32, i32),
+    end: (i32, i32),
+    shift: (i32, i32),
 }
 
 /// A window's animation state.
@@ -310,11 +332,134 @@ unsafe fn copy_children(
     }
 }
 
-/// Stop drawing every closing window now (their copies would go stale
-/// across the VT switch that rebuilds every window's tree).
-pub(crate) unsafe fn drop_closing(server: &mut Server) {
+/// Stop drawing every closing window, and end every slide where it is
+/// (the VT switch that rebuilds every window's tree would leave the copies
+/// stale, and `refresh` places the new trees).
+pub(crate) unsafe fn drop_all(server: &mut Server) {
     for c in server.closing.drain(..) {
         wlr::wlr_scene_node_destroy(&mut (*c.tree).node);
+    }
+    server.slides.clear();
+}
+
+/// Output `out` now shows workspace `to` instead of `from`: slide `from`
+/// out and `to` in, towards the left when `to` has the higher number. Run
+/// between changing what the output shows and `refresh`, which keeps `from`
+/// shown while it slides. A switch on the same output still sliding goes on
+/// from where it is.
+pub(crate) unsafe fn slide(server: &mut Server, out: usize, from: usize, to: usize) {
+    if from == to {
+        return;
+    }
+    let output = server.outputs[out].wlr_output;
+    let before = server.slides.iter().position(|s| s.output == output);
+    let before = before.map(|i| server.slides.remove(i));
+    if let Some(b) = &before {
+        // Back to where they rest; `refresh` hides what is no longer shown.
+        shift_windows(server, b.from, 0);
+        shift_windows(server, b.to, 0);
+    }
+    let ms = server.config.animations.workspace;
+    if ms == 0 || !server.own_render.active() {
+        return;
+    }
+    let o = &server.outputs[out];
+    let bounds = Rect {
+        x: o.x,
+        y: o.y,
+        w: o.w,
+        h: o.h,
+    };
+    let dir = if to > from { 1 } else { -1 };
+    let mut start = (0, dir * bounds.w);
+    // Going on from the switch before: whichever of these was on its way
+    // in or out starts where it is.
+    if let Some(b) = before {
+        for (ws, shift) in [(b.from, b.shift.0), (b.to, b.shift.1)] {
+            if ws == from {
+                start.0 = shift;
+            } else if ws == to {
+                start.1 = shift;
+            }
+        }
+    }
+    server.slides.push(Slide {
+        output,
+        from,
+        to,
+        bounds,
+        timer: Timer {
+            start: Instant::now(),
+            ms,
+        },
+        start,
+        end: (-dir * bounds.w, 0),
+        shift: start,
+    });
+    redraw_all(server);
+}
+
+/// Whether workspace `id` is sliding out of an output, and so still shown.
+pub(crate) fn sliding_out(server: &Server, id: usize) -> bool {
+    server.slides.iter().any(|s| s.from == id)
+}
+
+/// End every slide now, everything where it rests: an output is going, or
+/// a workspace moves to another one. `refresh` then hides what slid out.
+pub(crate) unsafe fn end_slides(server: &mut Server) {
+    for s in std::mem::take(&mut server.slides) {
+        shift_windows(server, s.from, 0);
+        shift_windows(server, s.to, 0);
+    }
+}
+
+/// The box the windows of a sliding workspace are cut to, if `tl`'s is
+/// one, for the renderer.
+pub(crate) unsafe fn slide_bounds(server: &Server, tl: *mut Toplevel) -> Option<Rect> {
+    server
+        .slides
+        .iter()
+        .find(|s| on(server, s.from, tl) || on(server, s.to, tl))
+        .map(|s| s.bounds)
+}
+
+/// Whether `tl` is on workspace `id`.
+unsafe fn on(server: &Server, id: usize, tl: *mut Toplevel) -> bool {
+    server
+        .workspaces
+        .get(id)
+        .is_some_and(|ws| ws.windows.contains(&tl))
+}
+
+/// How far right the slide of `tl`'s workspace shifts it now.
+unsafe fn shift_of(server: &Server, tl: *mut Toplevel) -> i32 {
+    for s in &server.slides {
+        if on(server, s.from, tl) {
+            return s.shift.0;
+        }
+        if on(server, s.to, tl) {
+            return s.shift.1;
+        }
+    }
+    0
+}
+
+/// Put `tl`'s scene node where it is drawn: `at`, shifted by its
+/// workspace's slide.
+unsafe fn set_scene_position(server: &Server, tl: *mut Toplevel, at: Rect) {
+    let shift = shift_of(server, tl);
+    crate::scene::set_tree_position((*tl).scene_tree, at.x + shift, at.y);
+}
+
+/// Shift every window of workspace `id` by `shift`, on top of where it is
+/// drawn.
+unsafe fn shift_windows(server: &Server, id: usize, shift: i32) {
+    let Some(ws) = server.workspaces.get(id) else {
+        return;
+    };
+    for &tl in &ws.windows {
+        let at = (*tl).anim.drawn.unwrap_or_else(|| target(tl));
+        crate::scene::set_tree_position((*tl).scene_tree, at.x + shift, at.y);
     }
 }
 
@@ -342,7 +487,7 @@ pub(crate) unsafe fn place(server: &Server, tl: *mut Toplevel, to: Rect) {
         None => {
             let node = &(*(*tl).scene_tree).node;
             Rect {
-                x: node.x,
+                x: node.x - shift_of(server, tl),
                 y: node.y,
                 ..before
             }
@@ -369,7 +514,7 @@ unsafe fn set_target(tl: *mut Toplevel, to: Rect) {
 unsafe fn stop(server: &Server, tl: *mut Toplevel) {
     let was_gliding = (*tl).anim.moving.take().is_some();
     (*tl).anim.drawn = None;
-    crate::scene::set_tree_position((*tl).scene_tree, (*tl).x, (*tl).y);
+    set_scene_position(server, tl, target(tl));
     if was_gliding {
         crate::toplevel::apply_border(server, tl);
     }
@@ -381,9 +526,11 @@ pub(crate) unsafe fn forget(tl: *mut Toplevel) {
     (*tl).anim = WindowAnim::default();
 }
 
-/// Whether any window is gliding, opening or closing.
+/// Whether any window is gliding, opening or closing, or a workspace
+/// sliding.
 pub(crate) unsafe fn running(server: &Server) -> bool {
     !server.closing.is_empty()
+        || !server.slides.is_empty()
         || server.workspaces.values().any(|ws| {
             ws.windows
                 .iter()
@@ -392,7 +539,8 @@ pub(crate) unsafe fn running(server: &Server) -> bool {
 }
 
 /// Move every gliding window along to where it is at `now`, every opening
-/// one in and every closing one out. Run before each output frame. While
+/// one in, every closing one out, and every sliding workspace across. Run
+/// before each output frame. While
 /// anything moves, every output redraws in full: a stretched or scaled
 /// window covers other pixels than its scene node says.
 pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
@@ -421,9 +569,42 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
             } else {
                 (*tl).anim.drawn = Some(r);
             }
-            crate::scene::set_tree_position((*tl).scene_tree, r.x, r.y);
+            set_scene_position(server, tl, r);
             crate::toplevel::apply_border(server, tl);
         }
+    }
+    let mut slid_out = Vec::new();
+    let slides = std::mem::take(&mut server.slides);
+    for mut s in slides {
+        moved = true;
+        let e = progress(s.timer.start, s.timer.ms, now);
+        if e >= 1.0 {
+            shift_windows(server, s.from, 0);
+            shift_windows(server, s.to, 0);
+            slid_out.push(s.from);
+            continue;
+        }
+        let lerp = |a: i32, b: i32| (f64::from(a) + f64::from(b - a) * e).round() as i32;
+        s.shift = (lerp(s.start.0, s.end.0), lerp(s.start.1, s.end.1));
+        shift_windows(server, s.from, s.shift.0);
+        shift_windows(server, s.to, s.shift.1);
+        server.slides.push(s);
+    }
+    // What slid out all the way is hidden, as `refresh` hides a workspace
+    // no output shows.
+    for id in slid_out {
+        let shown = server.outputs.iter().any(|o| o.workspace == id) || sliding_out(server, id);
+        let Some(ws) = server.workspaces.get(id) else {
+            continue;
+        };
+        if shown {
+            continue;
+        }
+        for &tl in &ws.windows {
+            crate::scene::set_tree_enabled((*tl).scene_tree, false);
+            forget(tl);
+        }
+        arrived_any = true;
     }
     server.closing.retain_mut(|c| {
         moved = true;

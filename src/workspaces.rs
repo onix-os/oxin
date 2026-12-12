@@ -143,6 +143,8 @@ pub(crate) fn move_to_output(server: &mut Server, id: usize, to: usize, replace:
     if from == Some(to) {
         return;
     }
+    // SAFETY: windows in a workspace are live `Toplevel`s (see below).
+    unsafe { crate::anim::end_slides(server) };
     if let Some(f) = from {
         if replace && server.outputs[f].workspace == id {
             let other = server
@@ -218,6 +220,8 @@ pub(crate) fn output_connected(server: &mut Server, out: usize) {
 /// output. With no other output they wait, without one, until an output
 /// arrives (`output_connected` takes them in).
 pub(crate) fn output_disconnecting(server: &mut Server, out: usize) {
+    // SAFETY: windows in a workspace are live `Toplevel`s.
+    unsafe { crate::anim::end_slides(server) };
     let name = server.outputs[out].name.clone();
     let showing = server.outputs[out].workspace;
     server.remembered_workspace.insert(name.clone(), showing);
@@ -287,7 +291,9 @@ pub(crate) unsafe fn focus(server: &mut Server, id: usize) {
     if target == here && from == id {
         return;
     }
+    let before = server.outputs[target].workspace;
     server.outputs[target].workspace = id;
+    crate::anim::slide(server, target, before, id);
     refresh(server);
     if target != here {
         warp_to(server, target);

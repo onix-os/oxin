@@ -27,6 +27,9 @@ enum Kind {
 struct Item {
     kind: Kind,
     dst: Rect,
+    /// What it may cover at most, if less than the output (a window sliding
+    /// across it).
+    bound: Option<Rect>,
     /// Where it hides everything below it.
     opaque: Vec<Rect>,
     /// What of it is drawn: the damage left once everything above has
@@ -70,15 +73,17 @@ impl OutputGeom {
 }
 
 /// A window this frame draws differently from how the scene has it: its
-/// root surface (null for a closing window's copy), its own box size, the size it is drawn at (another while
-/// it glides, `crate::anim`), whether its corners are rounded, and how it
-/// looks while it opens.
+/// root surface (null for a closing window's copy), its own box size, the
+/// size it is drawn at (another while it glides, `crate::anim`), whether its
+/// corners are rounded, how it looks while it opens or closes, and the box
+/// it is cut to while its workspace slides (layout coordinates).
 struct WindowDraw {
     surface: *mut wlr::wlr_surface,
     size: (i32, i32),
     drawn: (i32, i32),
     round: bool,
     look: Look,
+    bound: Option<crate::anim::Rect>,
 }
 
 /// Those windows, keyed by scene tree (whose position is the box's
@@ -88,7 +93,7 @@ type Windows = HashMap<usize, WindowDraw>;
 /// Inside such a window's scene tree: its root surface, the tree's position
 /// in the layout, the box it is drawn in (output-relative logical pixels),
 /// how much its own surfaces are stretched to fill that, whether its corners
-/// are rounded, and how it looks.
+/// are rounded, how it looks, and what it is cut to (buffer pixels).
 #[derive(Clone, Copy)]
 struct WindowCtx {
     surface: *mut wlr::wlr_surface,
@@ -97,6 +102,7 @@ struct WindowCtx {
     stretch: Option<(f64, f64)>,
     round: bool,
     look: Look,
+    bound: Option<Rect>,
 }
 
 /// As it is: opaque and full size.
@@ -138,7 +144,8 @@ unsafe fn windows(server: &Server) -> Windows {
             let drawn = crate::anim::drawn_size(tl).unwrap_or(size);
             let round = rounding && !(*tl).fullscreen;
             let look = crate::anim::look(tl);
-            if !round && drawn == size && look.is_none() {
+            let bound = crate::anim::slide_bounds(server, tl);
+            if !round && drawn == size && look.is_none() && bound.is_none() {
                 continue;
             }
             windows.insert(
@@ -149,6 +156,7 @@ unsafe fn windows(server: &Server) -> Windows {
                     drawn,
                     round,
                     look: look.unwrap_or(PLAIN),
+                    bound,
                 },
             );
         }
@@ -162,6 +170,7 @@ unsafe fn windows(server: &Server) -> Windows {
                 drawn: size,
                 round,
                 look,
+                bound: None,
             },
         );
     }
@@ -236,9 +245,23 @@ struct Walk<'a> {
     windows: &'a Windows,
 }
 
+/// Add `item`, cut to the box the window it is part of is cut to, if any;
+/// nothing when that leaves nothing of it.
+fn push(items: &mut Vec<Item>, mut item: Item, window: Option<WindowCtx>) {
+    if let Some(b) = window.and_then(|ctx| ctx.bound) {
+        if item.dst.intersect(&b).is_none() {
+            return;
+        }
+        item.opaque = Region(item.opaque).intersect_rect(&b).0;
+        item.bound = Some(b);
+    }
+    items.push(item);
+}
+
 /// Walk the scene from `node`, bottom to top, adding what is visible on this
 /// output. `x`, `y` is the parent's position in the layout; `window`, the
-/// rounded or stretched window the walk is inside of, if any.
+/// window drawn differently (`WindowDraw`) that the walk is inside of, if
+/// any.
 unsafe fn collect(
     server: &mut Server,
     node: *mut wlr::wlr_scene_node,
@@ -268,6 +291,9 @@ unsafe fn collect(
                     }),
                     round: w.round,
                     look: w.look,
+                    bound: w.bound.map(|b| {
+                        geom.to_buffer(&Rect::new(b.x - geom.ox, b.y - geom.oy, b.w, b.h))
+                    }),
                 }),
                 None => window,
             };
@@ -304,12 +330,17 @@ unsafe fn collect(
             } else {
                 Vec::new()
             };
-            items.push(Item {
-                kind: Kind::Rect(color),
-                dst,
-                opaque,
-                clip: Region::default(),
-            });
+            push(
+                items,
+                Item {
+                    kind: Kind::Rect(color),
+                    dst,
+                    bound: None,
+                    opaque,
+                    clip: Region::default(),
+                },
+                window,
+            );
         }
         wlr::wlr_scene_node_type_WLR_SCENE_NODE_BUFFER => {
             let sb = node as *mut wlr::wlr_scene_buffer;
@@ -408,21 +439,26 @@ unsafe fn collect(
             };
             // The buffer's own transform undone, then the output's.
             let tex_transform = transform.invert().compose(geom.out);
-            items.push(Item {
-                kind: Kind::Texture(TextureDraw {
-                    tex,
-                    src,
+            push(
+                items,
+                Item {
+                    kind: Kind::Texture(TextureDraw {
+                        tex,
+                        src,
+                        dst,
+                        transform: tex_transform,
+                        alpha,
+                        nearest: (*sb).filter_mode
+                            == wlr::wlr_scale_filter_mode_WLR_SCALE_FILTER_NEAREST,
+                        round: rounding,
+                    }),
                     dst,
-                    transform: tex_transform,
-                    alpha,
-                    nearest: (*sb).filter_mode
-                        == wlr::wlr_scale_filter_mode_WLR_SCALE_FILTER_NEAREST,
-                    round: rounding,
-                }),
-                dst,
-                opaque,
-                clip: Region::default(),
-            });
+                    bound: None,
+                    opaque,
+                    clip: Region::default(),
+                },
+                window,
+            );
         }
         _ => {}
     }
@@ -501,6 +537,9 @@ unsafe fn draw_into(
     let mut remaining = Region(region_rects(&damage));
     for item in items.iter_mut().rev() {
         item.clip = remaining.intersect_rect(&item.dst);
+        if let Some(b) = item.bound {
+            item.clip = item.clip.intersect_rect(&b);
+        }
         if item.clip.is_empty() {
             continue;
         }

@@ -17,7 +17,9 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
     crate::workspaces::prune(server);
     // A window is visible iff its workspace is currently shown on some output.
     for (wi, ws) in server.workspaces.iter() {
-        let shown = server.outputs.iter().any(|o| o.workspace == wi);
+        // Or still sliding out of the output that showed it.
+        let shown = server.outputs.iter().any(|o| o.workspace == wi)
+            || crate::anim::sliding_out(server, wi);
         for &tl in &ws.windows {
             let visible = shown
                 && match ws.solo {
@@ -492,6 +494,7 @@ pub(crate) mod tests {
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
             closing: Vec::new(),
+            slides: Vec::new(),
             tile_resize: TileResizeGrab::default(),
             drag_preview: ptr::null_mut(),
         }

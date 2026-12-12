@@ -276,6 +276,7 @@ fn main() {
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
             closing: Vec::new(),
+            slides: Vec::new(),
             tile_resize: state::TileResizeGrab::default(),
             drag_preview: std::ptr::null_mut(),
         };
