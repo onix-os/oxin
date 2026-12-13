@@ -47,6 +47,9 @@ export PATH
 # gtk-layer-shell's demo (a layer surface with a menu bar) is in its devdoc
 # output, not on PATH.
 layer_demo=$(nix build --no-link --print-out-paths nixpkgs#gtk-layer-shell.devdoc | tail -1)/bin/gtk-layer-demo
+# The same cursors everywhere, whatever this machine has installed or its
+# session sets: Adwaita (0xin's default) from nixpkgs, for 0xin and the apps.
+cursors=$(nix build --no-link --print-out-paths nixpkgs#adwaita-icon-theme | tail -1)/share/icons
 
 # Test clients from tools/, built when their source changes: vptr (a virtual
 # pointer that can hold a button) and grabkeys (a window that asks for every
@@ -109,6 +112,7 @@ run_one() {
     env "${gpu_env[@]}" WAYLAND_DISPLAY= WLR_BACKENDS=headless \
         WLR_HEADLESS_OUTPUTS="$outputs" WLR_RENDERER="$backend_renderer" \
         OXIN_RENDERER="$renderer" OXIN_CONFIG="$dir/init.lua" \
+        XCURSOR_PATH="$cursors" XCURSOR_THEME= XCURSOR_SIZE= \
         OUT="$dir" TESTS="$here" VPTR="$vptr" GRABKEYS="$out_root/bin/grabkeys" \
         LAYER_DEMO="$layer_demo" \
         CONFIG="$dir/init.lua" \

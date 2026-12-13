@@ -367,6 +367,12 @@ pub struct Config {
     /// keyboard navigation is not undone by the mouse moving. Off by default:
     /// click to focus.
     pub focus_follows_mouse: bool,
+    /// `oxin.cursor`: the cursor theme and size, for the cursors 0xin draws
+    /// and, through `XCURSOR_THEME`/`XCURSOR_SIZE`, the apps it starts.
+    /// Unset, what the session asked for, else Adwaita at 24
+    /// (`cursor::set_theme`).
+    pub cursor_theme: Option<String>,
+    pub cursor_size: Option<u32>,
     pub tile_drag: TileDrag,
     /// Whether Mod+right-drag on a tiled window moves its edges with the
     /// mouse (`oxin.tile_resize`). Off, the click reaches the app.
@@ -400,6 +406,8 @@ impl Default for Config {
             shortcuts_inhibit: true,
             virtual_keyboard_binds: false,
             focus_follows_mouse: false,
+            cursor_theme: None,
+            cursor_size: None,
             tile_drag: TileDrag::default(),
             tile_resize: true,
             animations: Animations::default(),

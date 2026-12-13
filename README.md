@@ -37,7 +37,8 @@ automatically to fill the screen instead of floating and overlapping.
   (`oxin.animations`).
 - **Pointer + cursor** with click-to-focus, or focus-follows-mouse
   (`oxin.focus_follows_mouse = true`). Apps ask for their cursor by name
-  (`cursor-shape-v1`), and 0xin draws it from its cursor theme.
+  (`cursor-shape-v1`), drawn from one theme for all, Adwaita unless you pick another
+  (`oxin.cursor`).
 - Runs real **xdg-shell apps** (terminals, browsers, …), with their **menus and
   popups** — kept on screen near an edge, and nested submenus included.
 - Runs on a **real TTY** via libseat/logind, and **survives VT switching**
@@ -266,6 +267,7 @@ oxin.border_width   = 0
 oxin.border_color_focused   = { 0.35, 0.65, 1.0 }
 oxin.border_color_unfocused = { 0.25, 0.25, 0.25 }
 oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets focus
+oxin.cursor = { theme = "Adwaita", size = 24 }  -- unset: XCURSOR_THEME/SIZE, else these
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
 oxin.animations = { layout = 200, open = 150, close = 150, workspace = 250 }  -- ms; 0 or false: off

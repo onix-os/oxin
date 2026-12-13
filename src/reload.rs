@@ -112,6 +112,11 @@ unsafe fn apply(server: &mut Server, old: &Config) {
     output::apply_config(server);
 
     crate::cursor::set_focus_follows_mouse(server.cursor, server.config.focus_follows_mouse);
+    crate::cursor::set_theme(
+        server.cursor,
+        server.config.cursor_theme.as_deref(),
+        server.config.cursor_size,
+    );
 
     // Never reached while locked (refused above), so this cannot re-enable
     // gestures under a lock screen.

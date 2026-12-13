@@ -61,7 +61,12 @@ in
   };
 
   config = mkIf cfg.enable {
-    environment.systemPackages = [ cfg.package ] ++ cfg.extraPackages;
+    # Adwaita: the cursor theme 0xin uses unless `oxin.cursor` or XCURSOR_THEME
+    # names another. Without it, the built-in fallback cursors are all there is.
+    environment.systemPackages = [
+      cfg.package
+      pkgs.adwaita-icon-theme
+    ] ++ cfg.extraPackages;
 
     # The package ships share/wayland-sessions/0xin.desktop; this is what makes a
     # display manager list "0xin" as a session to log into.

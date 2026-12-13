@@ -22,4 +22,5 @@ P -640 0                                        # onto grabkeys
 grim -c -t ppm "$OUT/other.ppm"
 white=$(check white "$OUT/other.ppm" 320 360 30 30)
 expect "arrow over an app that sets none" "$([ "$white" -gt 10 ] && echo yes || echo "no ($white white px)")" yes
+expect_log "Adwaita unless told otherwise" "0xin: cursor theme Adwaita, size 24"
 finish

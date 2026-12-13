@@ -328,6 +328,12 @@ fn main() {
         // gesture, double_tap).
         cursor::connect(cursor, server_ptr as *mut Server);
         cursor::set_focus_follows_mouse(cursor, server.config.focus_follows_mouse);
+        // Before anything is started, so apps get the same cursor theme.
+        cursor::set_theme(
+            cursor,
+            server.config.cursor_theme.as_deref(),
+            server.config.cursor_size,
+        );
         // Border colors follow keyboard focus, whichever way it moves. Never
         // removed: the seat lives as long as the process (wl_display_destroy
         // is skipped at exit, see the end of main).

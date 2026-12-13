@@ -8,8 +8,20 @@
 
 use crate::state::Server;
 use crate::{touch, touchpad, wl, wlr};
+use std::ffi::CString;
 use std::os::raw::c_void;
 use std::ptr;
+use std::sync::OnceLock;
+
+/// The cursor theme when neither the config nor the session names one.
+/// Installed on nearly every Linux desktop; where it is missing, wlroots
+/// falls back to its own built-in cursors.
+const DEFAULT_THEME: &str = "Adwaita";
+const DEFAULT_SIZE: u32 = 24;
+
+/// `XCURSOR_THEME` and `XCURSOR_SIZE` as 0xin was started with them, read
+/// before `set_theme` sets its own: what the session asked for.
+static SESSION_THEME: OnceLock<(Option<String>, Option<u32>)> = OnceLock::new();
 
 pub(crate) struct Pointer {
     /// Null until `connect`: no focus or grab hooks run before then.
@@ -23,6 +35,8 @@ pub(crate) struct Pointer {
     /// `oxin.focus_follows_mouse`: entering a window focuses it, as a click
     /// would (see `maybe_hover_focus`).
     focus_follows_mouse: bool,
+    /// The theme and size `cursor_mgr` loaded (`set_theme`).
+    theme: (String, u32),
     /// The implicit grab: from a button press on a surface until the last
     /// button is released, motion goes to that surface, even outside it (a
     /// text selection, a scrollbar drag). The surface's layout origin is kept
@@ -64,7 +78,16 @@ pub(crate) unsafe fn setup(
 ) -> *mut wlr::wlr_cursor {
     let cursor = wlr::wlr_cursor_create();
     wlr::wlr_cursor_attach_output_layout(cursor, layout);
-    let cursor_mgr = wlr::wlr_xcursor_manager_create(ptr::null(), 24);
+    SESSION_THEME.get_or_init(|| {
+        let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+        (
+            var("XCURSOR_THEME"),
+            var("XCURSOR_SIZE").and_then(|s| s.parse().ok()),
+        )
+    });
+    // Until the config is read (`set_theme`), which is before any pointer
+    // shows up.
+    let cursor_mgr = wlr::wlr_xcursor_manager_create(ptr::null(), DEFAULT_SIZE);
     wlr::wlr_xcursor_manager_load(cursor_mgr, 1.0);
     let p = Box::into_raw(Box::new(Pointer {
         server: ptr::null_mut(),
@@ -75,6 +98,7 @@ pub(crate) unsafe fn setup(
         output_layout: layout,
         event_loop,
         focus_follows_mouse: false,
+        theme: (String::new(), 0),
         press_held: false,
         press_origin: (0.0, 0.0),
         press_buffer: ptr::null_mut(),
@@ -103,6 +127,52 @@ pub(crate) unsafe fn setup(
     touch::listen(cursor, ud);
     touchpad::listen(cursor, ud);
     cursor
+}
+
+/// The cursor theme and size to use: the config's (`oxin.cursor`), else the
+/// session's (`XCURSOR_THEME`, `XCURSOR_SIZE`), else Adwaita at 24.
+fn pick_theme(
+    theme: Option<&str>,
+    size: Option<u32>,
+    session: &(Option<String>, Option<u32>),
+) -> (String, u32) {
+    (
+        theme
+            .or(session.0.as_deref())
+            .unwrap_or(DEFAULT_THEME)
+            .to_string(),
+        size.or(session.1).unwrap_or(DEFAULT_SIZE),
+    )
+}
+
+/// Draw the cursor from `oxin.cursor`'s theme and size (see `pick_theme`),
+/// and hand them to the apps 0xin starts from now on, so the cursors they
+/// draw themselves match ours. Nothing to do when they have not changed.
+/// The image becomes the arrow until a client sets its own again.
+pub(crate) unsafe fn set_theme(
+    cursor: *mut wlr::wlr_cursor,
+    theme: Option<&str>,
+    size: Option<u32>,
+) {
+    let p = pointer(cursor);
+    let session = SESSION_THEME.get_or_init(|| (None, None));
+    let (theme, size) = pick_theme(theme, size, session);
+    if (*p).theme == (theme.clone(), size) {
+        return;
+    }
+    let Ok(name) = CString::new(theme.as_str()) else {
+        return;
+    };
+    let mgr = wlr::wlr_xcursor_manager_create(name.as_ptr(), size);
+    wlr::wlr_xcursor_manager_load(mgr, 1.0);
+    // The cursor leaves the old manager's images before that goes.
+    wlr::wlr_cursor_set_xcursor(cursor, mgr, c"default".as_ptr());
+    wlr::wlr_xcursor_manager_destroy((*p).cursor_mgr);
+    (*p).cursor_mgr = mgr;
+    std::env::set_var("XCURSOR_THEME", &theme);
+    std::env::set_var("XCURSOR_SIZE", size.to_string());
+    eprintln!("0xin: cursor theme {theme}, size {size}");
+    (*p).theme = (theme, size);
 }
 
 /// Hand the pointer the Server, once it exists: from now on clicks, hovers,
@@ -532,4 +602,25 @@ unsafe extern "C" fn handle_request_set_shape(userdata: *mut c_void, data: *mut 
 pub(crate) unsafe fn add_pointer(cursor: *mut wlr::wlr_cursor, device: *mut wlr::wlr_input_device) {
     wlr::wlr_cursor_attach_input_device(cursor, device);
     eprintln!("0xin: pointer attached");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_config_names_the_cursor_theme_else_the_session_else_adwaita() {
+        let session = (Some("Breeze".to_string()), Some(32));
+        let none = (None, None);
+        assert_eq!(
+            pick_theme(Some("Bibata"), Some(48), &session),
+            ("Bibata".to_string(), 48)
+        );
+        assert_eq!(pick_theme(None, None, &session), ("Breeze".to_string(), 32));
+        assert_eq!(
+            pick_theme(None, Some(40), &session),
+            ("Breeze".to_string(), 40)
+        );
+        assert_eq!(pick_theme(None, None, &none), ("Adwaita".to_string(), 24));
+    }
 }

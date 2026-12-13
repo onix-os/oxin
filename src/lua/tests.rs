@@ -387,6 +387,36 @@ mod settings {
     }
 
     #[test]
+    fn the_cursor_theme_and_size_are_set_together_or_apart() {
+        let cfg =
+            load(r#"oxin.cursor = { theme = "Bibata-Modern-Classic", size = 32 }"#).expect("loads");
+        assert_eq!(cfg.cursor_theme.as_deref(), Some("Bibata-Modern-Classic"));
+        assert_eq!(cfg.cursor_size, Some(32));
+        // Unset, the session's or the built-in default applies (cursor.rs).
+        let cfg = load("oxin.cursor = { size = 48 }").expect("loads");
+        assert_eq!((cfg.cursor_theme, cfg.cursor_size), (None, Some(48)));
+        let cfg = load("oxin.gap = 3").expect("loads");
+        assert_eq!((cfg.cursor_theme, cfg.cursor_size), (None, None));
+        // And read back, after being set.
+        let cfg = load(
+            r#"
+                oxin.cursor = { theme = "Breeze" }
+                oxin.gap = #oxin.cursor.theme
+            "#,
+        )
+        .expect("loads");
+        assert_eq!(cfg.gap, 6);
+        for (source, want) in [
+            ("oxin.cursor = { size = 4 }", "between 8 and 256"),
+            (r#"oxin.cursor = { theme = "" }"#, "theme's name"),
+            ("oxin.cursor = { colour = 1 }", "takes theme and size"),
+        ] {
+            let err = load(source).unwrap_err();
+            assert!(err.contains(want), "{source}: {err}");
+        }
+    }
+
+    #[test]
     fn a_setting_the_config_never_mentions_keeps_its_default() {
         let defaults = Config::default();
         let cfg = load("oxin.gap = 9").expect("loads");

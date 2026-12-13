@@ -43,6 +43,7 @@ const SETTINGS: &[&str] = &[
     "animations",
     "gesture_handle",
     "keyboard",
+    "cursor",
     "shortcuts_inhibit",
     "virtual_keyboard_binds",
 ];
@@ -190,6 +191,14 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
     }
     kb.set(ctx, "height", i64::from(cfg.virtual_keyboard_height))?;
     oxin.set_raw(&ctx, "keyboard".into_value(ctx), kb.into_value(ctx))?;
+    let cursor = Table::new(&ctx);
+    if let Some(theme) = &cfg.cursor_theme {
+        cursor.set(ctx, "theme", theme.as_str())?;
+    }
+    if let Some(size) = cfg.cursor_size {
+        cursor.set(ctx, "size", i64::from(size))?;
+    }
+    oxin.set_raw(&ctx, "cursor".into_value(ctx), cursor.into_value(ctx))?;
     for (name, on) in [
         ("shortcuts_inhibit", cfg.shortcuts_inhibit),
         ("virtual_keyboard_binds", cfg.virtual_keyboard_binds),
@@ -348,6 +357,34 @@ fn apply<'gc>(
                     other => {
                         return Err(format!(
                             "oxin.keyboard has no {other:?}; it takes show, hide and height"
+                        ))
+                    }
+                }
+            }
+        }
+        "cursor" => {
+            let t = want_table(name, value)?;
+            // A partial table is fine, as for oxin.keyboard.
+            for (k, v) in t.iter(ctx) {
+                let k = want_string("cursor", k)?;
+                match k.as_str() {
+                    "theme" => {
+                        let theme = want_string("cursor.theme", v)?;
+                        if theme.is_empty() {
+                            return Err("oxin.cursor.theme: give a theme's name".into());
+                        }
+                        cfg.cursor_theme = Some(theme);
+                    }
+                    "size" => {
+                        let size = want_integer("cursor.size", v)?;
+                        if !(8..=256).contains(&size) {
+                            return Err("oxin.cursor.size: must be between 8 and 256".into());
+                        }
+                        cfg.cursor_size = Some(size as u32);
+                    }
+                    other => {
+                        return Err(format!(
+                            "oxin.cursor has no {other:?}; it takes theme and size"
                         ))
                     }
                 }
