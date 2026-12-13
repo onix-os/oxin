@@ -44,7 +44,9 @@ automatically to fill the screen instead of floating and overlapping.
 - **Layer-shell** (`wlr-layer-shell-unstable-v1`) — bars, panels and wallpaper (e.g.
   [quickshell](https://quickshell.org)) render in the correct z-order and reserve their
   screen space, so tiled windows never sit underneath them. Their menus (tray,
-  dropdowns) draw over windows even from a bottom-layer bar.
+  dropdowns) draw over windows even from a bottom-layer bar. One that asks for the
+  keyboard (slurp's area picker, a launcher, a bar's menu) gets it as it opens, and
+  gives it back to your window when it closes.
 - **Server-side decorations** (`xdg-decoration-unstable-v1`) — 0xin always claims
   decoration, so clients don't draw their own title bar/border: bare, borderless windows.
 - **Screenshots/screen recording** (`wlr-screencopy-unstable-v1` + `xdg-output`) — tools

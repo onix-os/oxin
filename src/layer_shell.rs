@@ -81,8 +81,64 @@ unsafe fn rearrange_layer_output(l: &LayerSurface) {
     refresh(server);
 }
 
+/// Whether `ls` claims the keyboard: mapped, on the top or overlay layer,
+/// asking for it exclusively. The protocol says the compositor must then
+/// give it the keyboard; a click is not needed (for the bottom and
+/// background layers, normal focus rules may apply, and do: a click).
+unsafe fn claims_keyboard(ls: *mut wlr::wlr_layer_surface_v1) -> bool {
+    (*(*ls).surface).mapped
+        && (*ls).current.layer >= wlr::zwlr_layer_shell_v1_layer_ZWLR_LAYER_SHELL_V1_LAYER_TOP
+        && (*ls).current.keyboard_interactive
+            == wlr::zwlr_layer_surface_v1_keyboard_interactivity_ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+}
+
+/// Whether `surface` is a layer surface that claims the keyboard.
+unsafe fn claimant(surface: *mut wlr::wlr_surface) -> bool {
+    if surface.is_null() {
+        return false;
+    }
+    let ls = wlr::wlr_layer_surface_v1_try_from_wlr_surface(surface);
+    !ls.is_null() && claims_keyboard(ls)
+}
+
+/// After `l` mapped, committed, unmapped or is going: give it the keyboard
+/// if it claims it now, or, if it had it and no longer does, hand it on: to
+/// another surface that claims it (an overlay closing over another), or
+/// back to the windows. A claimant leaves the keyboard with another that
+/// has it already: slurp maps one per output, and they must not take it
+/// from each other on every redraw.
+unsafe fn sync_keyboard(l: &LayerSurface, going: bool) {
+    let (_held, server) = Server::enter(l.server);
+    if server.locked {
+        return;
+    }
+    let ls = l.wlr_layer_surface;
+    let surface = (*ls).surface;
+    let focused = (*server.seat).keyboard_state.focused_surface;
+    if !going && claims_keyboard(ls) {
+        if focused != surface && !claimant(focused) {
+            crate::seat::keyboard_enter(server.seat, surface);
+        }
+    } else if focused == surface {
+        let next = server.layers.iter().find(|&&other| {
+            let other = (*other).wlr_layer_surface;
+            other != ls && claims_keyboard(other)
+        });
+        match next {
+            Some(&other) => {
+                crate::seat::keyboard_enter(server.seat, (*(*other).wlr_layer_surface).surface)
+            }
+            None => {
+                crate::workspaces::focus_windows_of(server, crate::tiling::active_workspace(server))
+            }
+        }
+    }
+}
+
 unsafe extern "C" fn handle_layer_commit(userdata: *mut c_void, _data: *mut c_void) {
     let l = &*(userdata as *mut LayerSurface);
+    // Asking for the keyboard, or no longer, is a commit too.
+    sync_keyboard(l, false);
     // Most commits are just a redraw (a new buffer, nothing else) — no
     // layout-relevant property changed, so there's nothing for a rearrange
     // to do. Rearranging anyway sends *every* layer surface on the output a
@@ -98,6 +154,7 @@ unsafe extern "C" fn handle_layer_commit(userdata: *mut c_void, _data: *mut c_vo
 
 unsafe extern "C" fn handle_layer_map(userdata: *mut c_void, _data: *mut c_void) {
     rearrange_layer_output(&*(userdata as *mut LayerSurface));
+    sync_keyboard(&*(userdata as *mut LayerSurface), false);
 }
 
 // Deliberately not rearranging here (unlike commit/map): at the moment unmap
@@ -111,12 +168,17 @@ unsafe extern "C" fn handle_layer_map(userdata: *mut c_void, _data: *mut c_void)
 // unmap, false three events later at the next commit). A surface that's
 // disappearing doesn't need a fresh configure anyway — the next real state
 // change (a future commit/map on reshow) already triggers one.
-unsafe extern "C" fn handle_layer_unmap(_userdata: *mut c_void, _data: *mut c_void) {}
+//
+// Keyboard focus is handed on here, though: that sends no configure.
+unsafe extern "C" fn handle_layer_unmap(userdata: *mut c_void, _data: *mut c_void) {
+    sync_keyboard(&*(userdata as *mut LayerSurface), true);
+}
 
 /// The layer surface was destroyed: unregister its listeners, drop it from
 /// tracking, and re-arrange the output it was on.
 unsafe extern "C" fn handle_layer_destroy(userdata: *mut c_void, _data: *mut c_void) {
     let l = userdata as *mut LayerSurface;
+    sync_keyboard(&*l, true);
     wl::remove((*l).commit_listener);
     wl::remove((*l).map_listener);
     wl::remove((*l).unmap_listener);
