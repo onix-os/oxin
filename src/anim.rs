@@ -3,11 +3,19 @@
 //! they close; workspaces slide in and out (`oxin.animations`).
 //!
 //! Layout code says where a window goes (`place`); this module decides
-//! whether it gets there at once or over `oxin.animations.layout`
+//! whether it gets there at once or over about `oxin.animations.layout`
 //! milliseconds, and `tick`, run before every output frame, moves it along.
 //! The target stays in `Toplevel::x/y/w/h`, which is what the rest of 0xin
 //! reads (directional focus, tile drags, `0xinctl windows`); only the scene
 //! node, the border and the drawn content follow the animation.
+//!
+//! Windows and workspaces move on springs (`Motion`): they speed up over a
+//! frame or two rather than jump into motion, slow down gently, and a new
+//! target mid-way carries on from where they are, as fast as they go.
+//! Opening and closing, which only fade and scale, run on a clock and a
+//! curve (`Timer`). Every frame moves things to where they are when the
+//! output will show it (`output::frame_time`), not when it is drawn, so the
+//! steps stay even however late the frame is handled.
 //!
 //! The position goes through the window's scene node, so it animates when
 //! wlroots draws the frame too. The size can't: a client's buffer is the
@@ -45,7 +53,7 @@ pub(crate) struct Rect {
     pub(crate) h: i32,
 }
 
-/// The curve every animation follows: quick at first, settling gently
+/// The curve opening and closing follow: quick at first, settling gently
 /// (cubic ease-out). `t` and the result run from 0 to 1.
 pub(crate) fn ease_out(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
@@ -62,34 +70,120 @@ fn progress(start: Instant, ms: u32, now: Instant) -> f64 {
     ease_out(elapsed / f64::from(ms))
 }
 
-/// The box `e` of the way from `a` to `b`.
-pub(crate) fn lerp_rect(a: Rect, b: Rect, e: f64) -> Rect {
-    let lerp = |a: i32, b: i32| (f64::from(a) + (f64::from(b) - f64::from(a)) * e).round() as i32;
-    Rect {
-        x: lerp(a.x, b.x),
-        y: lerp(a.y, b.y),
-        w: lerp(a.w, b.w),
-        h: lerp(a.h, b.h),
-    }
+/// How quickly a spring set to `ms` milliseconds pulls (per second): from
+/// rest it is 99.5% of the way there by then, half-way and nine-tenths of
+/// the way about when the cubic ease-out it replaced was, but it speeds up
+/// over a frame or two instead of starting at full speed.
+fn rate(ms: u32) -> f64 {
+    7.43 * 1000.0 / f64::from(ms.max(1))
 }
 
-/// A window gliding from `from` to its target, whatever that is by the time
-/// a frame is drawn.
-#[derive(Clone, Copy)]
-struct Move {
-    from: Rect,
+/// Below this speed (pixels a second), and within half a pixel of where it
+/// is going, a spring has arrived.
+const STILL: f64 = 30.0;
+
+/// How many times its set time a spring may run at most, whatever it does:
+/// one from rest settles within about 1.6 times, however far it goes.
+const LONGEST: u32 = 4;
+
+/// Values (a window's edges, a workspace's shifts) on their way to `to`,
+/// each pulled there by a critically damped spring: from rest it speeds up
+/// smoothly, slows down gently, and never goes past. A new target mid-way
+/// (`retarget`) carries on from where they are and as fast as they go
+/// towards it, so nothing jumps or jerks.
+#[derive(Clone, Copy, Debug)]
+struct Motion<const N: usize> {
+    to: [f64; N],
+    /// How far from `to` each one was at `start`, and how fast it went
+    /// (per second).
+    offset: [f64; N],
+    speed: [f64; N],
     start: Instant,
+    rate: f64,
     ms: u32,
 }
 
-impl Move {
-    /// Where the window is at `now` on its way to `to`, and whether it has
-    /// arrived.
-    fn at(&self, to: Rect, now: Instant) -> (Rect, bool) {
-        let e = progress(self.start, self.ms, now);
-        (lerp_rect(self.from, to, e), e >= 1.0)
+impl<const N: usize> Motion<N> {
+    /// From `from`, going `speed`, to `to`, from `start` on, on a spring set
+    /// to `ms`. Speed away from `to` is dropped: what changes course stops
+    /// and comes back, rather than carry on past where it belongs. Speed
+    /// towards it is capped at what takes it just all the way there.
+    fn new(from: [f64; N], speed: [f64; N], to: [f64; N], start: Instant, ms: u32) -> Self {
+        let rate = rate(ms);
+        let mut offset = [0.0; N];
+        let mut towards = [0.0; N];
+        for i in 0..N {
+            offset[i] = from[i] - to[i];
+            if offset[i] * speed[i] < 0.0 {
+                // Faster than `rate * offset` would cross `to` before
+                // settling.
+                let most = rate * offset[i].abs();
+                towards[i] = speed[i].clamp(-most, most);
+            }
+        }
+        Motion {
+            to,
+            offset,
+            speed: towards,
+            start,
+            rate,
+            ms,
+        }
+    }
+
+    /// Where each one is at `now`, and how fast it goes.
+    fn at(&self, now: Instant) -> ([f64; N], [f64; N]) {
+        let t = now.saturating_duration_since(self.start).as_secs_f64();
+        let decay = (-self.rate * t).exp();
+        let (mut pos, mut speed) = (self.to, [0.0; N]);
+        for i in 0..N {
+            let (d, v) = (self.offset[i], self.speed[i]);
+            let b = v + self.rate * d;
+            pos[i] += (d + b * t) * decay;
+            speed[i] = (v - self.rate * b * t) * decay;
+        }
+        (pos, speed)
+    }
+
+    /// Whether at `now` every one is where it is going, all but still, or
+    /// has had all the time it gets.
+    fn arrived(&self, now: Instant) -> bool {
+        let longest = std::time::Duration::from_millis(u64::from(self.ms) * u64::from(LONGEST));
+        if now.saturating_duration_since(self.start) >= longest {
+            return true;
+        }
+        let (pos, speed) = self.at(now);
+        (0..N).all(|i| (pos[i] - self.to[i]).abs() < 0.5 && speed[i].abs() < STILL)
+    }
+
+    /// Heading for `to` from `now` on, on a spring set to `ms`: from where
+    /// each one is then, and as fast as it goes.
+    fn retarget(&self, to: [f64; N], now: Instant, ms: u32) -> Self {
+        let (pos, speed) = self.at(now);
+        Self::new(pos, speed, to, now, ms)
     }
 }
+
+/// A box as its edges: left, top, right, bottom.
+fn edges(r: Rect) -> [f64; 4] {
+    [r.x, r.y, r.x + r.w, r.y + r.h].map(f64::from)
+}
+
+/// The box those edges, rounded, make. Each edge is rounded on its own, so
+/// it moves smoothly by itself, rather than the right edge following two
+/// roundings (of `x` and `w`) and wobbling.
+fn rect_of(e: [f64; 4]) -> Rect {
+    let [x1, y1, x2, y2] = e.map(|v| v.round() as i32);
+    Rect {
+        x: x1,
+        y: y1,
+        w: (x2 - x1).max(1),
+        h: (y2 - y1).max(1),
+    }
+}
+
+/// A window gliding to its place in the layout: its edges on springs.
+type Move = Motion<4>;
 
 /// An animation that isn't a move: when it started and how long it takes.
 #[derive(Clone, Copy)]
@@ -178,15 +272,79 @@ pub(crate) struct Slide {
     to: usize,
     /// The output's box, which both are cut to.
     bounds: Rect,
-    timer: Timer,
-    /// How far right `from` and `to` are shifted at the start, at the end,
-    /// and now.
-    start: (i32, i32),
-    end: (i32, i32),
+    /// How far right `from` and `to` are shifted, on their way to where
+    /// they end up: `from` off the output, `to` at 0.
+    motion: Motion<2>,
+    /// Those shifts as drawn now.
     shift: (i32, i32),
     /// Held by a swipe: `from` is what it drags into view, `to` what the
-    /// output still shows, and `shift` follows the fingers, not the clock.
-    held: bool,
+    /// output still shows, and the shifts follow the fingers, not the
+    /// spring.
+    held: Option<Held>,
+}
+
+impl Slide {
+    /// Its shifts at `now`, exactly, and how fast they go: the fingers'
+    /// while held.
+    fn state(&self, now: Instant) -> ([f64; 2], [f64; 2]) {
+        match self.held {
+            Some(h) => (h.shift, h.speed_at(now)),
+            None => self.motion.at(now),
+        }
+    }
+}
+
+/// Where the fingers hold a slide's shifts, when they last moved them, and
+/// how fast (per second), so letting go carries on at their speed.
+#[derive(Clone, Copy)]
+struct Held {
+    shift: [f64; 2],
+    at: Instant,
+    speed: [f64; 2],
+}
+
+/// Fingers that haven't moved for this long let go at rest.
+const FINGERS_STILL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Over about how long (seconds) the fingers' speed is smoothed, against
+/// the unevenness of touchpad events.
+const FINGERS_SMOOTH: f64 = 0.03;
+
+impl Held {
+    fn new(shift: [f64; 2], now: Instant) -> Self {
+        Held {
+            shift,
+            at: now,
+            speed: [0.0; 2],
+        }
+    }
+
+    /// The fingers have the shifts at `shift` at `now`.
+    fn follow(&mut self, shift: [f64; 2], now: Instant) {
+        let dt = now.saturating_duration_since(self.at).as_secs_f64();
+        if dt > 0.0 {
+            let k = 1.0 - (-dt / FINGERS_SMOOTH).exp();
+            for ((speed, to), from) in self.speed.iter_mut().zip(shift).zip(self.shift) {
+                *speed += k * ((to - from) / dt - *speed);
+            }
+            self.at = now;
+        }
+        self.shift = shift;
+    }
+
+    /// How fast they go at `now`: still, once they haven't moved for a bit.
+    fn speed_at(&self, now: Instant) -> [f64; 2] {
+        if now.saturating_duration_since(self.at) > FINGERS_STILL {
+            [0.0; 2]
+        } else {
+            self.speed
+        }
+    }
+}
+
+/// Shifts as drawn: to whole pixels.
+fn rounded(s: [f64; 2]) -> (i32, i32) {
+    (s[0].round() as i32, s[1].round() as i32)
 }
 
 /// Which side workspace `other` comes in from on an output showing
@@ -202,9 +360,9 @@ fn side(shown: usize, other: usize) -> i32 {
 
 /// The shifts of a workspace dragged in from `side`, `p` of the way, and of
 /// the one it is pushing out, on an output `w` wide.
-fn held_shift(side: i32, p: f64, w: i32) -> (i32, i32) {
-    let at = |f: f64| (f64::from(side * w) * f).round() as i32;
-    (at(1.0 - p), at(-p))
+fn held_shift(side: i32, p: f64, w: i32) -> [f64; 2] {
+    let at = |f: f64| f64::from(side * w) * f;
+    [at(1.0 - p), at(-p)]
 }
 
 /// `ms` for all of an output `w` wide, cut down to the `distance` left to
@@ -403,31 +561,32 @@ pub(crate) unsafe fn slide(server: &mut Server, out: usize, from: usize, to: usi
         h: o.h,
     };
     let dir = if to > from { 1 } else { -1 };
-    let mut start = (0, dir * bounds.w);
-    // Going on from the switch before: whichever of these was on its way
-    // in or out starts where it is.
+    let now = Instant::now();
+    let mut start = [0.0, f64::from(dir * bounds.w)];
+    let mut speed = [0.0; 2];
+    // Going on from the switch before, or the swipe that held it: whichever
+    // of these was on its way in or out starts where it is, as fast as it
+    // went.
     if let Some(b) = before {
-        for (ws, shift) in [(b.from, b.shift.0), (b.to, b.shift.1)] {
+        let (at, going) = b.state(now);
+        for (i, ws) in [b.from, b.to].into_iter().enumerate() {
             if ws == from {
-                start.0 = shift;
+                (start[0], speed[0]) = (at[i], going[i]);
             } else if ws == to {
-                start.1 = shift;
+                (start[1], speed[1]) = (at[i], going[i]);
             }
         }
     }
+    let end = [f64::from(-dir * bounds.w), 0.0];
+    let ms = for_distance(ms, start[1].round() as i32, bounds.w);
     server.slides.push(Slide {
         output,
         from,
         to,
         bounds,
-        timer: Timer {
-            start: Instant::now(),
-            ms: for_distance(ms, start.1, bounds.w),
-        },
-        start,
-        end: (-dir * bounds.w, 0),
-        shift: start,
-        held: false,
+        motion: Motion::new(start, speed, end, now, ms),
+        shift: rounded(start),
+        held: None,
     });
     redraw_all(server);
 }
@@ -451,29 +610,29 @@ pub(crate) unsafe fn hold_start(server: &mut Server, out: usize, other: usize) {
         h: o.h,
     };
     let shown = o.workspace;
-    let shift = held_shift(side(shown, other), 0.0, bounds.w);
+    let at = held_shift(side(shown, other), 0.0, bounds.w);
+    let now = Instant::now();
     server.slides.push(Slide {
         output,
         from: other,
         to: shown,
         bounds,
-        timer: Timer {
-            start: Instant::now(),
-            ms: 0,
-        },
-        start: shift,
-        end: shift,
-        shift,
-        held: true,
+        motion: Motion::new(at, [0.0; 2], at, now, 0),
+        shift: rounded(at),
+        held: Some(Held::new(at, now)),
     });
 }
 
 /// The swipe has dragged its workspace `p` (0 to 1) of the way in.
 pub(crate) unsafe fn hold_move(server: &mut Server, p: f64) {
-    let Some(s) = server.slides.iter_mut().find(|s| s.held) else {
+    let Some(s) = server.slides.iter_mut().find(|s| s.held.is_some()) else {
         return;
     };
-    s.shift = held_shift(side(s.to, s.from), p, s.bounds.w);
+    let at = held_shift(side(s.to, s.from), p, s.bounds.w);
+    if let Some(h) = &mut s.held {
+        h.follow(at, Instant::now());
+    }
+    s.shift = rounded(at);
     let (from, to, shift) = (s.from, s.to, s.shift);
     shift_windows(server, from, shift.0);
     shift_windows(server, to, shift.1);
@@ -482,7 +641,7 @@ pub(crate) unsafe fn hold_move(server: &mut Server, p: f64) {
 
 /// The output a swipe holds a slide on, and the workspace it drags in.
 pub(crate) fn held(server: &Server) -> Option<(usize, usize)> {
-    let s = server.slides.iter().find(|s| s.held)?;
+    let s = server.slides.iter().find(|s| s.held.is_some())?;
     let out = server
         .outputs
         .iter()
@@ -491,20 +650,19 @@ pub(crate) fn held(server: &Server) -> Option<(usize, usize)> {
 }
 
 /// The swipe let go short of switching: what it dragged in slides back out,
-/// from where the fingers left it. (Switching is `workspaces::focus`, whose
-/// slide goes on from the held one.)
+/// from where the fingers left it and as fast as they went. (Switching is
+/// `workspaces::focus`, whose slide goes on from the held one.)
 pub(crate) unsafe fn let_go_back(server: &mut Server) {
     let ms = server.config.animations.workspace;
-    let Some(s) = server.slides.iter_mut().find(|s| s.held) else {
+    let Some(s) = server.slides.iter_mut().find(|s| s.held.is_some()) else {
         return;
     };
-    s.held = false;
-    s.start = s.shift;
-    s.end = (side(s.to, s.from) * s.bounds.w, 0);
-    s.timer = Timer {
-        start: Instant::now(),
-        ms: for_distance(ms, s.end.0 - s.start.0, s.bounds.w),
-    };
+    let now = Instant::now();
+    let (at, going) = s.state(now);
+    s.held = None;
+    let end = [f64::from(side(s.to, s.from) * s.bounds.w), 0.0];
+    let ms = for_distance(ms, (end[0] - at[0]).round() as i32, s.bounds.w);
+    s.motion = Motion::new(at, going, end, now, ms);
     redraw_all(server);
 }
 
@@ -602,32 +760,32 @@ pub(crate) unsafe fn place(server: &Server, tl: *mut Toplevel, to: Rect) {
         stop(server, tl);
         return;
     }
-    let before = target(tl);
     let now = Instant::now();
-    let from = match (*tl).anim.moving {
-        // On its way: where it is drawn now.
-        Some(_) if to == before => return,
-        Some(m) => m.at(before, now).0,
-        // Where its node is: code that moves a window between outputs
-        // changes its target without touching the scene.
+    let m = match (*tl).anim.moving {
+        // On its way there already.
+        Some(m) if m.to == edges(to) => {
+            set_target(tl, to);
+            return;
+        }
+        // On its way elsewhere: on from where it is, as fast as it goes.
+        Some(m) => m.retarget(edges(to), now, ms),
+        // From rest where its node is: code that moves a window between
+        // outputs changes its target without touching the scene.
         None => {
             let node = &(*(*tl).scene_tree).node;
-            Rect {
+            let from = Rect {
                 x: node.x - shift_of(server, tl),
                 y: node.y,
-                ..before
+                ..target(tl)
+            };
+            if from == to {
+                set_target(tl, to);
+                return;
             }
+            Move::new(edges(from), [0.0; 4], edges(to), now, ms)
         }
     };
-    if from == to {
-        set_target(tl, to);
-        return;
-    }
-    (*tl).anim.moving = Some(Move {
-        from,
-        start: now,
-        ms,
-    });
+    (*tl).anim.moving = Some(m);
     set_target(tl, to);
     redraw_all(server);
 }
@@ -666,11 +824,13 @@ pub(crate) unsafe fn running(server: &Server) -> bool {
 
 /// Move every gliding window along to where it is at `now`, every opening
 /// one in, every closing one out, and every sliding workspace across. Run
-/// before each output frame. While
-/// anything moves, every output redraws in full: a stretched or scaled
-/// window covers other pixels than its scene node says.
+/// before each output frame, with `now` when the output will show it
+/// (`output::frame_time`). While anything moves, every output redraws in
+/// full: a stretched or scaled window covers other pixels than its scene
+/// node says.
 pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
     let (mut moved, mut arrived_any) = (false, false);
+    let layout_ms = server.config.animations.layout;
     for ws in server.workspaces.values() {
         for &tl in &ws.windows {
             if let Some(t) = (*tl).anim.opening {
@@ -683,18 +843,27 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
                     (*tl).anim.look = Some(open_look(e));
                 }
             }
-            let Some(m) = (*tl).anim.moving else {
+            let Some(mut m) = (*tl).anim.moving else {
                 continue;
             };
             moved = true;
-            let (r, arrived) = m.at(target(tl), now);
-            if arrived {
+            // Its target changed without `place` (code that moves a window
+            // to another output): head there from where it is.
+            let to = edges(target(tl));
+            if m.to != to {
+                m = m.retarget(to, Instant::now(), layout_ms);
+            }
+            let r = if m.arrived(now) {
                 (*tl).anim.moving = None;
                 (*tl).anim.drawn = None;
                 arrived_any = true;
+                target(tl)
             } else {
+                let r = rect_of(m.at(now).0);
+                (*tl).anim.moving = Some(m);
                 (*tl).anim.drawn = Some(r);
-            }
+                r
+            };
             set_scene_position(server, tl, r);
             crate::toplevel::apply_border(server, tl);
         }
@@ -703,20 +872,18 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
     let slides = std::mem::take(&mut server.slides);
     for mut s in slides {
         // Moved by the fingers instead (`hold_move`).
-        if s.held {
+        if s.held.is_some() {
             server.slides.push(s);
             continue;
         }
         moved = true;
-        let e = progress(s.timer.start, s.timer.ms, now);
-        if e >= 1.0 {
+        if s.motion.arrived(now) {
             shift_windows(server, s.from, 0);
             shift_windows(server, s.to, 0);
             slid_out.push(s.from);
             continue;
         }
-        let lerp = |a: i32, b: i32| (f64::from(a) + f64::from(b - a) * e).round() as i32;
-        s.shift = (lerp(s.start.0, s.end.0), lerp(s.start.1, s.end.1));
+        s.shift = rounded(s.motion.at(now).0);
         shift_windows(server, s.from, s.shift.0);
         shift_windows(server, s.to, s.shift.1);
         server.slides.push(s);
@@ -800,54 +967,122 @@ mod tests {
         assert!(ease_out(0.5) > 0.8);
     }
 
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// Whether `a` and `b` are the same but for float rounding.
+    fn same(a: [f64; 4], b: [f64; 4]) -> bool {
+        (0..4).all(|i| (a[i] - b[i]).abs() < 1e-6)
+    }
+
+    /// How far along from `a` to `b` a value at `v` is.
+    fn part(a: f64, b: f64, v: f64) -> f64 {
+        (v - a) / (b - a)
+    }
+
     #[test]
-    fn a_box_goes_from_one_to_the_other() {
-        assert_eq!(lerp_rect(A, B, 0.0), A);
-        assert_eq!(lerp_rect(A, B, 1.0), B);
+    fn a_box_is_its_edges() {
+        assert_eq!(edges(B), [200.0, 100.0, 500.0, 250.0]);
+        assert_eq!(rect_of(edges(A)), A);
+        assert_eq!(rect_of(edges(B)), B);
+        // Each edge rounds on its own: the right one is where it would be.
         assert_eq!(
-            lerp_rect(A, B, 0.5),
+            rect_of([10.4, 0.0, 110.6, 50.0]),
             Rect {
-                x: 100,
-                y: 50,
-                w: 200,
-                h: 100
+                x: 10,
+                y: 0,
+                w: 101,
+                h: 50
             }
         );
     }
 
     #[test]
-    fn a_move_arrives_when_its_time_is_up() {
+    fn a_move_eases_in_and_settles_about_on_time() {
         let start = Instant::now();
-        let m = Move {
-            from: A,
-            start,
-            ms: 200,
-        };
-        assert_eq!(m.at(B, start), (A, false));
-        let (mid, arrived) = m.at(B, start + Duration::from_millis(100));
-        assert!(!arrived);
-        assert!(mid.x > 100 && mid.x < 200, "eased past the middle: {mid:?}");
-        assert_eq!(m.at(B, start + Duration::from_millis(200)), (B, true));
-        assert_eq!(m.at(B, start + Duration::from_secs(5)), (B, true));
+        let m = Move::new(edges(A), [0.0; 4], edges(B), start, 200);
+        assert_eq!(rect_of(m.at(start).0), A);
+        assert!(!m.arrived(start));
+        let x = |t: u64| part(0.0, 200.0, m.at(start + ms(t)).0[0]);
+        // Out of rest gently: a 60 Hz frame in, less than the cubic
+        // ease-out's 22%; then faster, so the second frame moves further.
+        assert!(x(17) > 0.05 && x(17) < 0.15, "{}", x(17));
+        assert!(x(33) - x(17) > x(17));
+        // About where the cubic ease-out was half-way and nine-tenths.
+        assert!(x(45) > 0.45 && x(45) < 0.55, "{}", x(45));
+        assert!(x(105) > 0.85 && x(105) < 0.95, "{}", x(105));
+        // 99.5% at its time, and it never goes past.
+        assert!((x(200) - 0.995).abs() < 0.001, "{}", x(200));
+        for t in 0..1000 {
+            assert!(x(t) <= 1.0);
+        }
+        // There within half a pixel soon after, however far: here 300.
+        let gone = (200..800).find(|&t| m.arrived(start + ms(t))).unwrap();
+        assert!(gone < 320, "arrived at {gone}ms");
+        assert_eq!(rect_of(m.at(start + ms(gone)).0), B);
     }
 
     #[test]
-    fn a_new_target_mid_way_starts_from_where_it_is_drawn() {
+    fn a_new_target_mid_way_carries_on_without_a_jerk() {
         let start = Instant::now();
-        let m = Move {
-            from: A,
-            start,
-            ms: 200,
-        };
-        let now = start + Duration::from_millis(50);
-        let (here, _) = m.at(B, now);
-        // `place` restarts from `here`: no jump at the moment of the change.
-        let next = Move {
-            from: here,
-            start: now,
-            ms: 200,
-        };
-        assert_eq!(next.at(A, now).0, here);
+        let m = Move::new(edges(A), [0.0; 4], edges(B), start, 200);
+        let now = start + ms(50);
+        let (here, speed) = m.at(now);
+        // Further the same way: from where it is, as fast as it goes.
+        let further = Rect { x: 400, ..B };
+        let next = m.retarget(edges(further), now, 200);
+        let (there, going) = next.at(now);
+        assert!(same(there, here), "no jump: {there:?} {here:?}");
+        assert!((going[0] - speed[0]).abs() < 1e-6, "no jerk");
+        assert!(going[0] > 0.0);
+        // Back the other way: it stops and comes back, rather than carry on
+        // past where it now belongs.
+        let back = m.retarget(edges(A), now, 200);
+        assert!(same(back.at(now).0, here));
+        assert_eq!(back.at(now).1, [0.0; 4]);
+        for t in 1..1000 {
+            let x = back.at(now + ms(t)).0[0];
+            assert!(x <= here[0] + 1e-6 && x >= 0.0, "{x} at {t}ms");
+        }
+    }
+
+    #[test]
+    fn speed_that_would_go_past_is_capped() {
+        let start = Instant::now();
+        // 10 px to go at 100 000 px/s: on its own it would fly past.
+        let m = Motion::new([0.0], [100_000.0], [10.0], start, 200);
+        for t in 0..1000 {
+            let x = m.at(start + ms(t)).0[0];
+            assert!(x <= 10.0 + 1e-9, "{x} at {t}ms");
+        }
+        assert!(m.arrived(start + ms(300)));
+    }
+
+    #[test]
+    fn a_motion_gets_only_so_long() {
+        let start = Instant::now();
+        let m = Motion::new([0.0], [0.0], [1e12], start, 100);
+        assert!(!m.arrived(start + ms(399)));
+        assert!(m.arrived(start + ms(400)));
+    }
+
+    #[test]
+    fn fingers_let_go_at_their_speed_unless_they_stopped() {
+        let start = Instant::now();
+        let mut h = Held::new([1000.0, 0.0], start);
+        // 10 px every 10 ms: 1000 px a second.
+        for i in 1..=20u32 {
+            let d = f64::from(i) * 10.0;
+            h.follow([1000.0 - d, -d], start + ms(u64::from(i) * 10));
+        }
+        let now = start + ms(200);
+        let v = h.speed_at(now);
+        assert!(
+            (v[0] + 1000.0).abs() < 10.0 && (v[1] + 1000.0).abs() < 10.0,
+            "{v:?}"
+        );
+        assert_eq!(h.speed_at(now + ms(150)), [0.0; 2]);
     }
 
     #[test]
@@ -892,11 +1127,11 @@ mod tests {
     #[test]
     fn a_held_workspace_follows_the_fingers_in_from_its_side() {
         // Coming in from the right: off screen, then half-way, then in.
-        assert_eq!(held_shift(1, 0.0, 1000), (1000, 0));
-        assert_eq!(held_shift(1, 0.5, 1000), (500, -500));
-        assert_eq!(held_shift(1, 1.0, 1000), (0, -1000));
+        assert_eq!(rounded(held_shift(1, 0.0, 1000)), (1000, 0));
+        assert_eq!(rounded(held_shift(1, 0.5, 1000)), (500, -500));
+        assert_eq!(rounded(held_shift(1, 1.0, 1000)), (0, -1000));
         // From the left, pushing the shown one right.
-        assert_eq!(held_shift(-1, 0.25, 1000), (-750, 250));
+        assert_eq!(rounded(held_shift(-1, 0.25, 1000)), (-750, 250));
         assert_eq!(side(2, 4), 1);
         assert_eq!(side(2, 0), -1);
     }
@@ -912,11 +1147,7 @@ mod tests {
     #[test]
     fn zero_milliseconds_is_already_there() {
         let start = Instant::now();
-        let m = Move {
-            from: A,
-            start,
-            ms: 0,
-        };
-        assert_eq!(m.at(B, start), (B, true));
+        let m = Move::new(edges(A), [0.0; 4], edges(B), start, 0);
+        assert!(m.arrived(start));
     }
 }

@@ -10,6 +10,7 @@ use std::ffi::CStr;
 use std::mem::MaybeUninit;
 use std::os::raw::c_void;
 use std::ptr;
+use std::time::{Duration, Instant};
 
 /// How dark what an output shows gets while its special workspace is open
 /// over it: the dim rect's alpha.
@@ -137,10 +138,16 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         server: userdata as *mut Server,
         scene_output,
         wlr_output: output,
+        presented: std::cell::Cell::new(None),
     }));
     let frame_listener = wl::listen(
         &mut (*output).events.frame,
         handle_frame,
+        frame_ctx as *mut c_void,
+    );
+    let present_listener = wl::listen(
+        &mut (*output).events.present,
+        handle_present,
         frame_ctx as *mut c_void,
     );
     let destroy_listener = wl::listen(
@@ -168,6 +175,7 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         special_shown: false,
         dim,
         frame_listener,
+        present_listener,
         destroy_listener,
         background,
         wallpaper,
@@ -245,9 +253,10 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
     };
     workspaces::output_disconnecting(server, pos);
     let o = &server.outputs[pos];
-    // Remove the frame listener first (so no more frame callbacks), then it's
-    // safe to free the FrameCtx it referenced.
+    // Remove the frame and present listeners first (so no more callbacks),
+    // then it's safe to free the FrameCtx they referenced.
     wl::remove(o.frame_listener);
+    wl::remove(o.present_listener);
     wl::remove(o.destroy_listener);
     scene::destroy_rect(o.background);
     scene::destroy_rect(o.dim);
@@ -356,8 +365,9 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
 unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
     let ctx = &*(userdata as *mut FrameCtx);
     let (_held, server) = Server::enter(ctx.server);
-    // Windows on their way somewhere move along first.
-    crate::anim::tick(server, std::time::Instant::now());
+    // Windows on their way somewhere move along first, to where they are
+    // when this frame is seen.
+    crate::anim::tick(server, frame_time(ctx.presented.get(), Instant::now()));
     if let Some(pos) = server
         .outputs
         .iter()
@@ -381,6 +391,63 @@ unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
         }
     }
     crate::render::render_output(server, ctx.scene_output);
+}
+
+/// The output showed a frame: note when, and its refresh period, for
+/// `frame_time`. Only the output's own `FrameCtx` is touched, so the
+/// `Server` isn't borrowed.
+unsafe extern "C" fn handle_present(userdata: *mut c_void, data: *mut c_void) {
+    let ctx = &*(userdata as *mut FrameCtx);
+    let event = &*(data as *const wlr::wlr_output_event_present);
+    if !event.presented {
+        return;
+    }
+    // The backend's own prediction; else the mode's rate (mHz), which is
+    // all the headless and nested backends give.
+    let period = if event.refresh > 0 {
+        Duration::from_nanos(event.refresh as u64)
+    } else if (*ctx.wlr_output).refresh > 0 {
+        Duration::from_nanos(1_000_000_000_000 / (*ctx.wlr_output).refresh as u64)
+    } else {
+        ctx.presented.set(None);
+        return;
+    };
+    ctx.presented.set(Some((instant_of(&event.when), period)));
+}
+
+/// `ts`, a time on the monotonic clock, as an `Instant` (which on Linux is
+/// that clock, but can't be made from it directly).
+unsafe fn instant_of(ts: &wlr::timespec) -> Instant {
+    let (now, mut cur) = (Instant::now(), MaybeUninit::<wlr::timespec>::zeroed());
+    wlr::clock_gettime(wlr::CLOCK_MONOTONIC as _, cur.as_mut_ptr());
+    let nanos = |t: &wlr::timespec| t.tv_sec as i128 * 1_000_000_000 + t.tv_nsec as i128;
+    let ago = nanos(cur.assume_init_ref()) - nanos(ts);
+    if ago >= 0 {
+        now.checked_sub(Duration::from_nanos(ago as u64))
+            .unwrap_or(now)
+    } else {
+        now + Duration::from_nanos((-ago) as u64)
+    }
+}
+
+/// When a frame drawn at `now` will be seen: the next refresh after it,
+/// counting on from the last frame the output showed (`presented`). Moving
+/// animations to then rather than to `now` keeps their steps as even as
+/// the refreshes, however late a frame event is handled. `now` when the
+/// output hasn't shown one yet.
+fn frame_time(presented: Option<(Instant, Duration)>, now: Instant) -> Instant {
+    let Some((when, period)) = presented else {
+        return now;
+    };
+    let period_ns = period.as_nanos();
+    if period_ns == 0 {
+        return now;
+    }
+    let refreshes = now.saturating_duration_since(when).as_nanos() / period_ns + 1;
+    match u64::try_from(refreshes * period_ns) {
+        Ok(ns) => when + Duration::from_nanos(ns),
+        Err(_) => now,
+    }
 }
 
 /// Size of the phone-profile gesture handle drawn at an output's bottom edge.
@@ -588,4 +655,45 @@ unsafe fn find_headless(backend: *mut wlr::wlr_backend) -> *mut wlr::wlr_backend
         found = backend;
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_is_timed_at_the_next_refresh() {
+        let when = Instant::now();
+        let period = Duration::from_micros(16_667);
+        let at = |us: u64| frame_time(Some((when, period)), when + Duration::from_micros(us));
+        // Handled at once, or 3 ms late: seen at the same refresh.
+        assert_eq!(at(0), when + period);
+        assert_eq!(at(3_000), when + period);
+        // After a refresh with nothing drawn: the one after.
+        assert_eq!(at(20_000), when + period * 2);
+        // An output that hasn't shown anything yet: now.
+        let now = Instant::now();
+        assert_eq!(frame_time(None, now), now);
+        assert_eq!(frame_time(Some((when, Duration::ZERO)), now), now);
+    }
+
+    #[test]
+    fn a_monotonic_time_is_the_same_instant() {
+        let near = |a: Instant, b: Instant| {
+            a.saturating_duration_since(b) < Duration::from_millis(2)
+                && b.saturating_duration_since(a) < Duration::from_millis(2)
+        };
+        unsafe {
+            let mut ts = MaybeUninit::<wlr::timespec>::zeroed();
+            wlr::clock_gettime(wlr::CLOCK_MONOTONIC as _, ts.as_mut_ptr());
+            let mut ts = ts.assume_init();
+            let now = Instant::now();
+            assert!(near(instant_of(&ts), now));
+            // A second earlier, and a second later.
+            ts.tv_sec -= 1;
+            assert!(near(instant_of(&ts), now - Duration::from_secs(1)));
+            ts.tv_sec += 2;
+            assert!(near(instant_of(&ts), now + Duration::from_secs(1)));
+        }
+    }
 }

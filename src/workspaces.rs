@@ -619,6 +619,7 @@ mod tests {
             uh: 1000,
             workspace: ws,
             frame_listener: ptr::null_mut(),
+            present_listener: ptr::null_mut(),
             destroy_listener: ptr::null_mut(),
             background: ptr::null_mut(),
             wallpaper: ptr::null_mut(),

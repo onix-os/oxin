@@ -647,10 +647,12 @@ its content stretched to the box on the way until the app redraws at its new
 size; `open` and `close` for a window fading and growing in, or fading and
 shrinking out; `workspace` for a switch sliding the old workspace out and the
 new one in. `0` turns one off, `oxin.animations = false` turns them all off,
-and `true` brings back the defaults. Fading, scaling, stretching, and keeping a
-sliding workspace off the monitor next to it need 0xin's own renderer, so when
-wlroots draws (see above) windows still glide, at their own size, and the rest
-is instant. Nothing animates while you drag a window, which follows the
+and `true` brings back the defaults. Gliding and sliding move on a spring:
+they ease in over a frame or two and settle gently, a change of plan mid-way
+carries on without a jerk, and each frame is timed by when the monitor shows
+it. Fading, scaling, stretching, and keeping a sliding workspace off the
+monitor next to it need 0xin's own renderer, so when wlroots draws (see above)
+windows still glide, at their own size, and the rest is instant. Nothing animates while you drag a window, which follows the
 pointer. While something moves, every monitor redraws in full each frame.
 
 `focus_follows_mouse = true` gives keyboard focus to the window the pointer

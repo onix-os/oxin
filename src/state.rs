@@ -320,6 +320,7 @@ pub(crate) struct Output {
     pub(crate) dim: *mut wlr::wlr_scene_rect,
     /// Listeners + background node + frame context to tear down on destroy.
     pub(crate) frame_listener: *mut crate::wl::Listener,
+    pub(crate) present_listener: *mut crate::wl::Listener,
     pub(crate) destroy_listener: *mut crate::wl::Listener,
     pub(crate) background: *mut wlr::wlr_scene_rect,
     /// Image scene-buffer above the solid fallback, or NULL.
@@ -342,6 +343,9 @@ pub(crate) struct FrameCtx {
     pub(crate) server: *mut Server,
     pub(crate) scene_output: *mut wlr::wlr_scene_output,
     pub(crate) wlr_output: *mut wlr::wlr_output,
+    /// When the output last showed a frame, and how long until each refresh
+    /// after that: when the next frame will be seen (`output::frame_time`).
+    pub(crate) presented: std::cell::Cell<Option<(std::time::Instant, std::time::Duration)>>,
 }
 
 /// One application window we track. Heap-allocated; a raw pointer to it is the
