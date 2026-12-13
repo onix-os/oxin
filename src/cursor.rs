@@ -295,6 +295,16 @@ unsafe fn pointer_update(p: *mut Pointer, time: u32, may_focus: bool) {
             if may_focus {
                 maybe_hover_focus(p, (*(*p).seat).pointer_state.focused_surface, surface);
             }
+            // Entering another client: the arrow, until it sets its own (as it
+            // should on enter). One that sets none, a wallpaper say, then
+            // shows the arrow, not what the last client left, which may be no
+            // cursor at all: a terminal hides it while you type.
+            let focused = (*(*p).seat).pointer_state.focused_client;
+            if focused.is_null()
+                || (*focused).client != wlr::wl_resource_get_client((*surface).resource)
+            {
+                wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"default".as_ptr());
+            }
             wlr::wlr_seat_pointer_notify_enter((*p).seat, surface, sx, sy);
             wlr::wlr_seat_pointer_notify_motion((*p).seat, time, sx, sy);
         }
@@ -472,12 +482,49 @@ unsafe extern "C" fn handle_frame(userdata: *mut c_void, _data: *mut c_void) {
 
 /// A client sets the cursor image over its own surfaces (an I-beam over
 /// text, none for a video); honoured only from the client with pointer
-/// focus, so a window can't change the cursor over another.
+/// focus, so a window can't change the cursor over another, and not during
+/// a grab, which shows its own.
 unsafe extern "C" fn handle_request_set_cursor(userdata: *mut c_void, data: *mut c_void) {
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_seat_pointer_request_set_cursor_event);
-    if e.seat_client == (*(*p).seat).pointer_state.focused_client {
+    if may_set_cursor(p, e.seat_client) {
         wlr::wlr_cursor_set_surface((*p).cursor, e.surface, e.hotspot_x, e.hotspot_y);
+    }
+}
+
+/// Whether `client` may set the cursor image now: it has pointer focus, and
+/// no grab shows the grab hand.
+unsafe fn may_set_cursor(p: *mut Pointer, client: *mut wlr::wlr_seat_client) -> bool {
+    !(*p).grabbing && client == (*(*p).seat).pointer_state.focused_client
+}
+
+/// cursor-shape-v1's requests reach the pointer, as `request_set_cursor`'s do.
+pub(crate) unsafe fn listen_cursor_shape(
+    cursor: *mut wlr::wlr_cursor,
+    manager: *mut wlr::wlr_cursor_shape_manager_v1,
+) {
+    wl::listen(
+        &mut (*manager).events.request_set_shape,
+        handle_request_set_shape,
+        (*cursor).data,
+    );
+}
+
+/// A client names the shape it wants over its own surfaces ("text",
+/// "pointer"), drawn from our cursor theme. As `handle_request_set_cursor`,
+/// and only for the pointer, not a tablet tool.
+unsafe extern "C" fn handle_request_set_shape(userdata: *mut c_void, data: *mut c_void) {
+    let p = userdata as *mut Pointer;
+    let e = &*(data as *mut wlr::wlr_cursor_shape_manager_v1_request_set_shape_event);
+    if e.device_type
+        == wlr::wlr_cursor_shape_manager_v1_device_type_WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER
+        && may_set_cursor(p, e.seat_client)
+    {
+        wlr::wlr_cursor_set_xcursor(
+            (*p).cursor,
+            (*p).cursor_mgr,
+            wlr::wlr_cursor_shape_v1_name(e.shape),
+        );
     }
 }
 

@@ -394,6 +394,12 @@ fn main() {
         // once the global exists — no signals to hook on our side.
         wlr::wlr_screencopy_manager_v1_create(display);
 
+        // cursor-shape-v1: a client names the pointer it wants over its
+        // surfaces ("default", "pointer", "text") and we draw it from our own
+        // cursor theme. Some clients (morf, slurp) set one only this way.
+        let cursor_shape = wlr::wlr_cursor_shape_manager_v1_create(display, 1);
+        cursor::listen_cursor_shape(cursor, cursor_shape);
+
         // For programs that drive the session from outside — a remote-desktop
         // server, a clipboard manager, wl-clipboard: a virtual pointer, the
         // clipboard without focus (data-control), and ext-image-copy-capture.

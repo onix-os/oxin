@@ -36,7 +36,8 @@ automatically to fill the screen instead of floating and overlapping.
   grow in as they open and shrink out as they close, and workspaces slide in and out
   (`oxin.animations`).
 - **Pointer + cursor** with click-to-focus, or focus-follows-mouse
-  (`oxin.focus_follows_mouse = true`).
+  (`oxin.focus_follows_mouse = true`). Apps ask for their cursor by name
+  (`cursor-shape-v1`), and 0xin draws it from its cursor theme.
 - Runs real **xdg-shell apps** (terminals, browsers, …), with their **menus and
   popups** — kept on screen near an edge, and nested submenus included.
 - Runs on a **real TTY** via libseat/logind, and **survives VT switching**

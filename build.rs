@@ -95,6 +95,21 @@ fn main() {
         output_power_xml.display()
     );
 
+    // cursor-shape-v1, from wayland-protocols' staging set: wlroots'
+    // wlr_cursor_shape_v1.h #includes its generated header (src/cursor.rs).
+    let cursor_shape_xml = format!("{protocols_dir}/staging/cursor-shape/cursor-shape-v1.xml");
+    let cursor_shape_header = out_dir.join("cursor-shape-v1-protocol.h");
+    let status = Command::new("wayland-scanner")
+        .arg("server-header")
+        .arg(&cursor_shape_xml)
+        .arg(&cursor_shape_header)
+        .status()
+        .expect("failed to run wayland-scanner");
+    assert!(
+        status.success(),
+        "wayland-scanner failed on {cursor_shape_xml}"
+    );
+
     // And ext-image-copy-capture-v1, from wayland-protocols' staging set:
     // wlroots' wlr_ext_image_copy_capture_v1.h #includes its generated
     // header too (src/remote_access.rs).

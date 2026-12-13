@@ -39,6 +39,7 @@
 #include <wlr/types/wlr_pointer.h>        // pointer events (motion, button, axis, gestures)
 #include <wlr/types/wlr_touch.h>          // touch events
 #include <wlr/types/wlr_xcursor_manager.h> // the cursor's own images
+#include <wlr/types/wlr_cursor_shape_v1.h> // cursor-shape-v1: a client names a shape we draw
 #include <wlr/types/wlr_virtual_keyboard_v1.h> // on-screen keyboards, remote desktops
 #include <wlr/types/wlr_session_lock_v1.h> // ext-session-lock-v1
 #include <wlr/types/wlr_text_input_v3.h>  // text-input-v3 (on-screen keyboard)
