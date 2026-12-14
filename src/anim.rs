@@ -12,8 +12,8 @@
 //! Windows and workspaces move on springs (`Motion`): they speed up over a
 //! frame or two rather than jump into motion, slow down gently, and a new
 //! target mid-way carries on from where they are, as fast as they go.
-//! Opening and closing, which only fade and scale, run on a clock and a
-//! curve (`Timer`). Every frame moves things to where they are when the
+//! Opening and closing, which only fade and scale or rain (`rain`), run on
+//! a clock and a curve (`Timer`). Every frame moves things to where they are when the
 //! output will show it (`output::frame_time`), not when it is drawn, so the
 //! steps stay even however late the frame is handled.
 //!
@@ -41,6 +41,8 @@
 use std::os::raw::c_void;
 use std::time::Instant;
 
+use crate::config::AnimStyle;
+use crate::rain::Rain;
 use crate::state::{GrabMode, Server, Toplevel};
 use crate::wlr;
 
@@ -60,14 +62,14 @@ pub(crate) fn ease_out(t: f64) -> f64 {
     1.0 - (1.0 - t).powi(3)
 }
 
-/// How far along, eased, an animation of `ms` milliseconds that started at
-/// `start` is at `now`: 1 once it is over.
-fn progress(start: Instant, ms: u32, now: Instant) -> f64 {
+/// How far along, eased by `curve`, an animation of `ms` milliseconds that
+/// started at `start` is at `now`: 1 once it is over.
+fn progress(start: Instant, ms: u32, now: Instant, curve: fn(f64) -> f64) -> f64 {
     if ms == 0 {
         return 1.0;
     }
     let elapsed = now.saturating_duration_since(start).as_secs_f64() * 1000.0;
-    ease_out(elapsed / f64::from(ms))
+    curve(elapsed / f64::from(ms))
 }
 
 /// How quickly a spring set to `ms` milliseconds pulls (per second): from
@@ -185,20 +187,23 @@ fn rect_of(e: [f64; 4]) -> Rect {
 /// A window gliding to its place in the layout: its edges on springs.
 type Move = Motion<4>;
 
-/// An animation that isn't a move: when it started and how long it takes.
+/// An animation that isn't a move: when it started and how long it takes,
+/// and for a window opening or closing in the rain, which rain.
 #[derive(Clone, Copy)]
 struct Timer {
     start: Instant,
     ms: u32,
+    rain: Option<u32>,
 }
 
 /// How a window is drawn, besides where: at `alpha`, and scaled by `zoom`
-/// about the centre of its box, border and menus included. Our renderer's
-/// alone.
+/// about the centre of its box, border and menus included; or cut to what
+/// the `rain` over it has uncovered. Our renderer's alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Look {
     pub(crate) alpha: f32,
     pub(crate) zoom: f64,
+    pub(crate) rain: Option<Rain>,
 }
 
 /// How small an opening window starts.
@@ -209,6 +214,7 @@ fn open_look(e: f64) -> Look {
     Look {
         alpha: e as f32,
         zoom: OPEN_ZOOM + (1.0 - OPEN_ZOOM) * e,
+        rain: None,
     }
 }
 
@@ -220,6 +226,49 @@ fn close_look(e: f64) -> Look {
     Look {
         alpha: (1.0 - e) as f32,
         zoom: 1.0 - (1.0 - CLOSE_ZOOM) * e,
+        rain: None,
+    }
+}
+
+/// A window opening (`showing`) or closing in rain `seed`, `t` of the way
+/// through: hexe's curves, quick-then-settling in, slow-quick-slow out.
+fn rain_look(showing: bool, t: &Timer, now: Instant) -> Look {
+    let curve = if showing {
+        crate::rain::ease_out_quad
+    } else {
+        crate::rain::ease_in_out_quad
+    };
+    let elapsed = now.saturating_duration_since(t.start).as_millis();
+    Look {
+        alpha: 1.0,
+        zoom: 1.0,
+        rain: Some(Rain {
+            showing,
+            p: progress(t.start, t.ms, now, curve) as f32,
+            seed: t.rain.unwrap_or(0),
+            elapsed_ms: elapsed.min(u128::from(u32::MAX)) as u32,
+        }),
+    }
+}
+
+/// A new rain for each window that opens or closes, so no two fall alike.
+fn next_rain() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    n.wrapping_mul(0x9e37_79b9) ^ nanos
+}
+
+/// The timer for a window starting to open or close over `ms`, raining if
+/// that is the style.
+fn start_timer(server: &Server, ms: u32) -> Timer {
+    Timer {
+        start: Instant::now(),
+        ms,
+        rain: (server.config.animations.style == AnimStyle::Rain).then(next_rain),
     }
 }
 
@@ -410,24 +459,25 @@ pub(crate) unsafe fn look(tl: *mut Toplevel) -> Option<Look> {
     (*tl).anim.look
 }
 
-/// `tl` has just been shown for the first time: fade and grow it in. Only
-/// our renderer can draw that.
+/// `tl` has just been shown for the first time: fade and grow it in, or
+/// let the rain uncover it. Only our renderer can draw that.
 pub(crate) unsafe fn open(server: &Server, tl: *mut Toplevel) {
     let ms = server.config.animations.open;
     if ms == 0 || !server.own_render.active() {
         return;
     }
-    (*tl).anim.opening = Some(Timer {
-        start: Instant::now(),
-        ms,
-    });
+    let timer = start_timer(server, ms);
+    (*tl).anim.opening = Some(timer);
     // Not drawn at all until the first tick has worked out how.
-    (*tl).anim.look = Some(open_look(0.0));
+    (*tl).anim.look = Some(match timer.rain {
+        Some(_) => rain_look(true, &timer, timer.start),
+        None => open_look(0.0),
+    });
     redraw_all(server);
 }
 
 /// `tl` is about to unmap: keep drawing it as it is now, fading and
-/// shrinking out. Only for a window on screen, and only our renderer can
+/// shrinking out, or wiped away by the rain. Only for a window on screen, and only our renderer can
 /// draw it.
 pub(crate) unsafe fn close(server: &mut Server, tl: *mut Toplevel) {
     let ms = server.config.animations.close;
@@ -448,15 +498,16 @@ pub(crate) unsafe fn close(server: &mut Server, tl: *mut Toplevel) {
     let surface = crate::xdg_shell::surface((*tl).xdg_toplevel);
     copy_children((*tl).scene_tree, tree, (0, 0), true, surface);
     let round = server.config.corner_radius > 0 && !(*tl).fullscreen;
+    let timer = start_timer(server, ms);
     server.closing.push(Closing {
         tree,
         size,
         round,
-        timer: Timer {
-            start: Instant::now(),
-            ms,
+        timer,
+        look: match timer.rain {
+            Some(_) => rain_look(false, &timer, timer.start),
+            None => close_look(0.0),
         },
-        look: close_look(0.0),
     });
     redraw_all(server);
 }
@@ -835,10 +886,12 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
         for &tl in &ws.windows {
             if let Some(t) = (*tl).anim.opening {
                 moved = true;
-                let e = progress(t.start, t.ms, now);
+                let e = progress(t.start, t.ms, now, ease_out);
                 if e >= 1.0 {
                     (*tl).anim.opening = None;
                     (*tl).anim.look = None;
+                } else if t.rain.is_some() {
+                    (*tl).anim.look = Some(rain_look(true, &t, now));
                 } else {
                     (*tl).anim.look = Some(open_look(e));
                 }
@@ -906,12 +959,16 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
     }
     server.closing.retain_mut(|c| {
         moved = true;
-        let e = progress(c.timer.start, c.timer.ms, now);
+        let e = progress(c.timer.start, c.timer.ms, now, ease_out);
         if e >= 1.0 {
             wlr::wlr_scene_node_destroy(&mut (*c.tree).node);
             return false;
         }
-        c.look = close_look(e);
+        c.look = if c.timer.rain.is_some() {
+            rain_look(false, &c.timer, now)
+        } else {
+            close_look(e)
+        };
         true
     });
     // Once more after the last step too, which puts the content back at its
@@ -1091,14 +1148,16 @@ mod tests {
             open_look(0.0),
             Look {
                 alpha: 0.0,
-                zoom: OPEN_ZOOM
+                zoom: OPEN_ZOOM,
+                rain: None
             }
         );
         assert_eq!(
             open_look(1.0),
             Look {
                 alpha: 1.0,
-                zoom: 1.0
+                zoom: 1.0,
+                rain: None
             }
         );
         let half = open_look(0.5);
@@ -1112,16 +1171,41 @@ mod tests {
             close_look(0.0),
             Look {
                 alpha: 1.0,
-                zoom: 1.0
+                zoom: 1.0,
+                rain: None
             }
         );
         assert_eq!(
             close_look(1.0),
             Look {
                 alpha: 0.0,
-                zoom: CLOSE_ZOOM
+                zoom: CLOSE_ZOOM,
+                rain: None
             }
         );
+    }
+
+    #[test]
+    fn a_window_rains_in_and_out_on_hexes_curves() {
+        let start = Instant::now();
+        let t = Timer {
+            start,
+            ms: 400,
+            rain: Some(3),
+        };
+        let at = |showing, ms| {
+            let look = rain_look(showing, &t, start + Duration::from_millis(ms));
+            (look.alpha, look.zoom, look.rain.expect("raining"))
+        };
+        let (alpha, zoom, first) = at(true, 0);
+        assert_eq!((alpha, zoom, first.p, first.seed), (1.0, 1.0, 0.0, 3));
+        assert!(first.showing);
+        assert_eq!(at(true, 400).2.p, 1.0);
+        // In settles quickly; out starts slowly.
+        assert!(at(true, 100).2.p > 0.25);
+        assert!(at(false, 100).2.p < 0.25);
+        assert!(!at(false, 100).2.showing);
+        assert_eq!(at(false, 250).2.elapsed_ms, 250);
     }
 
     #[test]

@@ -6,6 +6,7 @@ for `expect` to compare (see lib.sh).
     bbox PPM              the red border's bounding box: x1,y1,x2,y2
     preview PPM           the tile-drag preview's box: x,y,w,h
     white PPM X Y W H     near-white pixels in a region (the cursor's size)
+    green PPM X Y W H     pure green pixels in a region (the rain's glyphs)
     pixel PPM X Y         one pixel: r,g,b
     size PPM              the screenshot's size: w,h
     differ PPM PPM        how many pixels differ between two screenshots
@@ -96,6 +97,17 @@ def white(path, x0, y0, cw, ch):
     return str(n)
 
 
+def green(path, x0, y0, cw, ch):
+    w, _, px = ppm(path)
+    n = 0
+    for y in range(y0, y0 + ch):
+        for x in range(x0, x0 + cw):
+            o = (y * w + x) * 3
+            if px[o + 1] > 200 and px[o] < 60 and px[o + 2] < 60:
+                n += 1
+    return str(n)
+
+
 def pixel(path, x, y):
     w, _, px = ppm(path)
     o = (y * w + x) * 3
@@ -167,6 +179,8 @@ def main(args):
         return preview(args[1])
     if cmd == "white":
         return white(args[1], *map(int, args[2:6]))
+    if cmd == "green":
+        return green(args[1], *map(int, args[2:6]))
     if cmd == "pixel":
         return pixel(args[1], int(args[2]), int(args[3]))
     if cmd == "differ":

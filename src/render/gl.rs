@@ -25,6 +25,12 @@ const FRAGMENT_SHADER: GLenum = 0x8B30;
 const VERTEX_SHADER: GLenum = 0x8B31;
 const COMPILE_STATUS: GLenum = 0x8B81;
 const LINK_STATUS: GLenum = 0x8B82;
+const TEXTURE_2D: GLenum = 0x0DE1;
+const TEXTURE_WRAP_S: GLenum = 0x2802;
+const TEXTURE_WRAP_T: GLenum = 0x2803;
+const CLAMP_TO_EDGE: GLint = 0x812F;
+const RGBA: GLenum = 0x1908;
+const UNSIGNED_BYTE: GLenum = 0x1401;
 
 extern "C" {
     fn glActiveTexture(texture: GLenum);
@@ -40,6 +46,7 @@ extern "C" {
     fn glDrawArrays(mode: GLenum, first: GLint, count: i32);
     fn glEnable(cap: GLenum);
     fn glEnableVertexAttribArray(index: GLuint);
+    fn glGenTextures(n: i32, textures: *mut GLuint);
     fn glGetAttribLocation(program: GLuint, name: *const c_char) -> GLint;
     fn glGetProgramInfoLog(program: GLuint, size: i32, len: *mut i32, log: *mut c_char);
     fn glGetProgramiv(program: GLuint, pname: GLenum, out: *mut GLint);
@@ -48,6 +55,17 @@ extern "C" {
     fn glGetUniformLocation(program: GLuint, name: *const c_char) -> GLint;
     fn glLinkProgram(program: GLuint);
     fn glShaderSource(shader: GLuint, n: i32, src: *const *const c_char, len: *const GLint);
+    fn glTexImage2D(
+        target: GLenum,
+        level: GLint,
+        internal: GLint,
+        width: i32,
+        height: i32,
+        border: GLint,
+        format: GLenum,
+        kind: GLenum,
+        pixels: *const c_void,
+    );
     fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint);
     fn glUniform1f(loc: GLint, v: f32);
     fn glUniform1i(loc: GLint, v: GLint);
@@ -149,6 +167,45 @@ void main() {
 }
 ";
 
+/// The rain's glyphs (`crate::rain`), many in one draw: each vertex brings
+/// its place in buffer pixels, where it is in the glyph texture, and its
+/// colour (premultiplied), which the glyph's alpha cuts.
+const GLYPH_VERT: &str = "
+uniform mat3 proj;
+attribute vec2 pos;
+attribute vec2 uv;
+attribute vec4 color;
+varying vec2 v_uv;
+varying vec4 v_color;
+
+void main() {
+	gl_Position = vec4(vec3(pos, 1.0) * proj, 1.0);
+	v_uv = uv;
+	v_color = color;
+}
+";
+
+const GLYPH_FRAG: &str = "
+varying vec2 v_uv;
+varying vec4 v_color;
+uniform sampler2D atlas;
+
+void main() {
+	gl_FragColor = v_color * texture2D(atlas, v_uv).a;
+}
+";
+
+/// The compiled glyph program, and the texture of glyphs it draws from.
+pub(crate) struct GlyphProgram {
+    program: GLuint,
+    proj: GLint,
+    atlas_loc: GLint,
+    pos: GLuint,
+    uv: GLuint,
+    color: GLuint,
+    atlas: GLuint,
+}
+
 /// A compiled solid-colour program.
 pub(crate) struct QuadProgram {
     program: GLuint,
@@ -178,6 +235,7 @@ pub(crate) struct Programs {
     pub rgba: TexProgram,
     pub rgbx: TexProgram,
     pub external: Option<TexProgram>,
+    pub glyphs: GlyphProgram,
 }
 
 unsafe fn compile(kind: GLenum, src: &str) -> Result<GLuint, String> {
@@ -265,6 +323,41 @@ unsafe fn tex_program(extension: &str, sampler: &str, sample: &str) -> Result<Te
     })
 }
 
+/// Compile the glyph program and upload the glyphs (`rain::atlas`), once.
+unsafe fn glyph_program() -> Result<GlyphProgram, String> {
+    let program = link(GLYPH_VERT, &format!("{PRECISION}{GLYPH_FRAG}"))?;
+    let (w, h, pixels) = crate::rain::atlas();
+    let mut atlas = 0;
+    glGenTextures(1, &mut atlas);
+    glBindTexture(TEXTURE_2D, atlas);
+    // Pixels drawn bigger stay square pixels.
+    glTexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST);
+    glTexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST);
+    glTexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE);
+    glTexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE);
+    glTexImage2D(
+        TEXTURE_2D,
+        0,
+        RGBA as GLint,
+        w,
+        h,
+        0,
+        RGBA,
+        UNSIGNED_BYTE,
+        pixels.as_ptr() as *const c_void,
+    );
+    glBindTexture(TEXTURE_2D, 0);
+    Ok(GlyphProgram {
+        program,
+        proj: uniform(program, "proj"),
+        atlas_loc: uniform(program, "atlas"),
+        pos: attrib(program, "pos"),
+        uv: attrib(program, "uv"),
+        color: attrib(program, "color"),
+        atlas,
+    })
+}
+
 impl Programs {
     /// Compile everything. Needs the renderer's EGL context current, which
     /// it is inside a render pass.
@@ -289,6 +382,7 @@ impl Programs {
             rgba,
             rgbx,
             external,
+            glyphs: glyph_program()?,
         })
     }
 }
@@ -441,4 +535,85 @@ pub(crate) unsafe fn draw_texture(
     draw_clipped(p.pos, &draw.dst, clips);
     glBindTexture(tex.target, 0);
     true
+}
+
+/// One glyph or tint of the rain: where (buffer pixels), which part of the
+/// glyph texture (normalised x, y, width, height), in what colour
+/// (premultiplied).
+pub(crate) struct GlyphQuad {
+    pub dst: super::geom::Rect,
+    pub src: (f32, f32, f32, f32),
+    pub color: [f32; 4],
+}
+
+/// Draw the rain's `quads` in one go, each cut to `clips`, the glyphs turned
+/// by the output's `transform` as a texture would be.
+pub(crate) unsafe fn draw_glyphs(
+    programs: &Programs,
+    proj: &super::geom::Mat3,
+    quads: &[GlyphQuad],
+    transform: super::geom::Transform,
+    clips: &[super::geom::Rect],
+) {
+    // x, y, u, v, r, g, b, a per vertex; six vertices a quad.
+    const FLOATS: usize = 8;
+    let mut verts: Vec<f32> = Vec::with_capacity(quads.len() * 6 * FLOATS);
+    for q in quads {
+        let d = &q.dst;
+        if d.w <= 0 || d.h <= 0 {
+            continue;
+        }
+        let tm = super::geom::tex_matrix(q.src, transform);
+        for c in clips {
+            let Some(r) = d.intersect(c) else {
+                continue;
+            };
+            let corner = |x: i32, y: i32| {
+                let u = (x - d.x) as f32 / d.w as f32;
+                let v = (y - d.y) as f32 / d.h as f32;
+                [
+                    x as f32,
+                    y as f32,
+                    tm[0] * u + tm[1] * v + tm[2],
+                    tm[3] * u + tm[4] * v + tm[5],
+                    q.color[0],
+                    q.color[1],
+                    q.color[2],
+                    q.color[3],
+                ]
+            };
+            let (x1, y1, x2, y2) = (r.x, r.y, r.x + r.w, r.y + r.h);
+            for (x, y) in [(x1, y1), (x2, y1), (x1, y2), (x2, y1), (x2, y2), (x1, y2)] {
+                verts.extend_from_slice(&corner(x, y));
+            }
+        }
+    }
+    if verts.is_empty() {
+        return;
+    }
+    let p = &programs.glyphs;
+    set_blend(true);
+    glUseProgram(p.program);
+    glActiveTexture(TEXTURE0);
+    glBindTexture(TEXTURE_2D, p.atlas);
+    glUniform1i(p.atlas_loc, 0);
+    glUniformMatrix3fv(p.proj, 1, 0, proj.as_ptr());
+    let stride = (FLOATS * std::mem::size_of::<f32>()) as i32;
+    let base = verts.as_ptr();
+    for (attr, size, offset) in [(p.pos, 2, 0), (p.uv, 2, 2), (p.color, 4, 4)] {
+        glEnableVertexAttribArray(attr);
+        glVertexAttribPointer(
+            attr,
+            size,
+            FLOAT,
+            0,
+            stride,
+            base.add(offset) as *const c_void,
+        );
+    }
+    glDrawArrays(TRIANGLES, 0, (verts.len() / FLOATS) as i32);
+    for attr in [p.pos, p.uv, p.color] {
+        glDisableVertexAttribArray(attr);
+    }
+    glBindTexture(TEXTURE_2D, 0);
 }

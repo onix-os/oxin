@@ -36,6 +36,7 @@ mod layout;
 mod lua;
 mod output;
 mod output_power;
+mod rain;
 mod reload;
 mod remote_access;
 mod render;

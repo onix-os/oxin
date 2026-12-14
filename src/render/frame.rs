@@ -12,7 +12,7 @@ use std::mem::{offset_of, MaybeUninit};
 use std::ptr;
 
 use super::geom::{box_transform, scale_box, scale_box_inner, Rect, Region, Transform};
-use super::gl::{self, GlTexture, Rounding, TextureDraw};
+use super::gl::{self, GlTexture, GlyphQuad, Rounding, TextureDraw};
 
 use crate::anim::Look;
 use crate::state::Server;
@@ -22,6 +22,8 @@ use crate::wlr;
 enum Kind {
     Rect([f32; 4]),
     Texture(TextureDraw),
+    /// The rain over a window: `Rains[i].quads`.
+    Glyphs(usize),
 }
 
 struct Item {
@@ -35,7 +37,19 @@ struct Item {
     /// What of it is drawn: the damage left once everything above has
     /// covered its part.
     clip: Region,
+    /// Part of a window the rain is uncovering or wiping away: cut to what
+    /// shows of it, `Rains[i].mask`.
+    mask: Option<usize>,
 }
+
+/// The rain over one window this frame, in buffer pixels: what of the window
+/// shows, and the tints and glyphs drawn over it.
+struct RainDraw {
+    mask: Region,
+    quads: Vec<GlyphQuad>,
+}
+
+type Rains = Vec<RainDraw>;
 
 /// How the output maps scene (logical) coordinates onto its buffer.
 struct OutputGeom {
@@ -84,6 +98,8 @@ struct WindowDraw {
     round: bool,
     look: Look,
     bound: Option<crate::anim::Rect>,
+    /// Its rain, if it is raining: an index into `Rains`.
+    rain: Option<usize>,
 }
 
 /// Those windows, keyed by scene tree (whose position is the box's
@@ -103,12 +119,14 @@ struct WindowCtx {
     round: bool,
     look: Look,
     bound: Option<Rect>,
+    rain: Option<usize>,
 }
 
 /// As it is: opaque and full size.
 const PLAIN: Look = Look {
     alpha: 1.0,
     zoom: 1.0,
+    rain: None,
 };
 
 impl WindowCtx {
@@ -130,11 +148,13 @@ impl WindowCtx {
 }
 
 /// The windows this frame rounds (tiled and floating ones, not fullscreen),
-/// stretches (gliding ones) or fades and scales (opening ones), with a size
-/// known. Rounding and stretching are for the window's own surfaces: popups,
+/// stretches (gliding ones), fades and scales or rains on (opening and
+/// closing ones), with a size known, and the rain over those raining.
+/// Rounding and stretching are for the window's own surfaces: popups,
 /// layers and borders are other scene nodes and never are.
-unsafe fn windows(server: &Server) -> Windows {
+unsafe fn windows(server: &Server, geom: &OutputGeom) -> (Windows, Rains) {
     let mut windows = HashMap::new();
+    let mut rains = Vec::new();
     let rounding = server.config.corner_radius > 0;
     for ws in server.workspaces.values() {
         for &tl in &ws.windows {
@@ -148,6 +168,7 @@ unsafe fn windows(server: &Server) -> Windows {
             if !round && drawn == size && look.is_none() && bound.is_none() {
                 continue;
             }
+            let look = look.unwrap_or(PLAIN);
             windows.insert(
                 (*tl).scene_tree as usize,
                 WindowDraw {
@@ -155,8 +176,9 @@ unsafe fn windows(server: &Server) -> Windows {
                     size,
                     drawn,
                     round,
-                    look: look.unwrap_or(PLAIN),
+                    look,
                     bound,
+                    rain: rain(server, geom, (*tl).scene_tree, drawn, look, &mut rains),
                 },
             );
         }
@@ -171,10 +193,57 @@ unsafe fn windows(server: &Server) -> Windows {
                 round,
                 look,
                 bound: None,
+                rain: rain(server, geom, tree, size, look, &mut rains),
             },
         );
     }
-    windows
+    (windows, rains)
+}
+
+/// Lay out the rain over the window drawn in `tree` at `size`, if `look`
+/// says it is raining, into `rains`; its index there.
+unsafe fn rain(
+    server: &Server,
+    geom: &OutputGeom,
+    tree: *mut wlr::wlr_scene_tree,
+    size: (i32, i32),
+    look: Look,
+    rains: &mut Rains,
+) -> Option<usize> {
+    let rain = look.rain?;
+    // Where the window's box is, output-relative: its tree's place in the
+    // layout, as the walk adds it up. The rain falls over its border too,
+    // which lies around the box (a fullscreen window has none, but what the
+    // margin adds is off its output).
+    let (mut lx, mut ly) = (0, 0);
+    wlr::wlr_scene_node_coords(&mut (*tree).node, &mut lx, &mut ly);
+    let bw = server.config.border_width.max(0);
+    let (x, y) = (lx - geom.ox - bw, ly - geom.oy - bw);
+    let size = (size.0 + 2 * bw, size.1 + 2 * bw);
+    let to_buffer = |r: crate::anim::Rect| geom.to_buffer(&Rect::new(x + r.x, y + r.y, r.w, r.h));
+    let mask = Region(
+        rain.visible(size.0, size.1)
+            .into_iter()
+            .map(to_buffer)
+            .collect(),
+    );
+    let c = server.config.border_color_focused;
+    let colors = if server.config.rain_colors.is_empty() {
+        vec![c]
+    } else {
+        server.config.rain_colors.clone()
+    };
+    let quads = rain
+        .quads(size.0, size.1, &colors)
+        .into_iter()
+        .map(|q| GlyphQuad {
+            dst: to_buffer(q.rect),
+            src: crate::rain::atlas_box(q.glyph),
+            color: q.color,
+        })
+        .collect();
+    rains.push(RainDraw { mask, quads });
+    Some(rains.len() - 1)
 }
 
 /// `wl_container_of` for a scene node's `link` in its parent's children.
@@ -248,6 +317,14 @@ struct Walk<'a> {
 /// Add `item`, cut to the box the window it is part of is cut to, if any;
 /// nothing when that leaves nothing of it.
 fn push(items: &mut Vec<Item>, mut item: Item, window: Option<WindowCtx>) {
+    // Raining, a window shows only what the rain has uncovered, and hides
+    // nothing under it meanwhile; the rain itself is over all of it.
+    if let Some(i) = window.and_then(|ctx| ctx.rain) {
+        if !matches!(item.kind, Kind::Glyphs(_)) {
+            item.mask = Some(i);
+            item.opaque.clear();
+        }
+    }
     if let Some(b) = window.and_then(|ctx| ctx.bound) {
         if item.dst.intersect(&b).is_none() {
             return;
@@ -294,9 +371,16 @@ unsafe fn collect(
                     bound: w.bound.map(|b| {
                         geom.to_buffer(&Rect::new(b.x - geom.ox, b.y - geom.oy, b.w, b.h))
                     }),
+                    rain: w.rain,
                 }),
                 None => window,
             };
+            // This is the raining window's own tree (not one inside it): the
+            // rain goes over everything in it, once it is all collected.
+            let raining = walk
+                .windows
+                .get(&(node as usize))
+                .and_then(|w| w.rain.map(|i| (i, w.drawn)));
             let tree = node as *mut wlr::wlr_scene_tree;
             let head = ptr::addr_of_mut!((*tree).children);
             let mut link = (*head).next;
@@ -306,6 +390,29 @@ unsafe fn collect(
                 let next = (*link).next;
                 collect(server, node_from_link(link), x, y, walk, window, items);
                 link = next;
+            }
+            if let Some((i, (w, h))) = raining {
+                let bw = server.config.border_width.max(0);
+                let dst = geom.to_buffer(&Rect::new(
+                    x - geom.ox - bw,
+                    y - geom.oy - bw,
+                    w + 2 * bw,
+                    h + 2 * bw,
+                ));
+                if dst.intersect(bounds).is_some() {
+                    push(
+                        items,
+                        Item {
+                            kind: Kind::Glyphs(i),
+                            dst,
+                            bound: None,
+                            opaque: Vec::new(),
+                            clip: Region::default(),
+                            mask: None,
+                        },
+                        window,
+                    );
+                }
             }
         }
         wlr::wlr_scene_node_type_WLR_SCENE_NODE_RECT => {
@@ -338,6 +445,7 @@ unsafe fn collect(
                     bound: None,
                     opaque,
                     clip: Region::default(),
+                    mask: None,
                 },
                 window,
             );
@@ -456,6 +564,7 @@ unsafe fn collect(
                     bound: None,
                     opaque,
                     clip: Region::default(),
+                    mask: None,
                 },
                 window,
             );
@@ -522,7 +631,7 @@ unsafe fn draw_into(
     };
     let bounds = Rect::new(0, 0, buf_w, buf_h);
 
-    let windows = windows(server);
+    let (windows, rains) = windows(server, &geom);
     let walk = Walk {
         geom: &geom,
         bounds,
@@ -539,6 +648,9 @@ unsafe fn draw_into(
         item.clip = remaining.intersect_rect(&item.dst);
         if let Some(b) = item.bound {
             item.clip = item.clip.intersect_rect(&b);
+        }
+        if let Some(i) = item.mask {
+            item.clip = item.clip.intersect_region(&rains[i].mask);
         }
         if item.clip.is_empty() {
             continue;
@@ -563,6 +675,9 @@ unsafe fn draw_into(
                     }
                     Kind::Texture(t) => {
                         gl::draw_texture(programs, &proj, t, &item.clip.0);
+                    }
+                    Kind::Glyphs(i) => {
+                        gl::draw_glyphs(programs, &proj, &rains[*i].quads, geom.out, &item.clip.0);
                     }
                 }
             }

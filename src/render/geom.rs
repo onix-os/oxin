@@ -68,6 +68,17 @@ impl Region {
         Region(self.0.iter().filter_map(|a| a.intersect(r)).collect())
     }
 
+    /// What lies in both. Pieces of two sets that don't overlap don't
+    /// overlap either.
+    pub(crate) fn intersect_region(&self, other: &Region) -> Region {
+        Region(
+            self.0
+                .iter()
+                .flat_map(|a| other.0.iter().filter_map(|b| a.intersect(b)))
+                .collect(),
+        )
+    }
+
     pub(crate) fn subtract_rect(&mut self, cut: &Rect) {
         if cut.is_empty() {
             return;
@@ -248,6 +259,17 @@ pub(crate) fn tex_matrix(src: (f32, f32, f32, f32), t: Transform) -> Mat3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_two_regions_share() {
+        let a = Region(vec![Rect::new(0, 0, 10, 10), Rect::new(10, 0, 10, 10)]);
+        let b = Region(vec![Rect::new(5, 5, 10, 10)]);
+        assert_eq!(
+            a.intersect_region(&b),
+            Region(vec![Rect::new(5, 5, 5, 5), Rect::new(10, 5, 5, 5)])
+        );
+        assert!(a.intersect_region(&Region::default()).is_empty());
+    }
 
     #[test]
     fn invert_and_compose_match_wlroots() {
