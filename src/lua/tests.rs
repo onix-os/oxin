@@ -554,6 +554,58 @@ mod settings {
     }
 
     #[test]
+    fn windows_rain_in_and_out_unless_told_to_fade() {
+        use crate::config::AnimStyle;
+        let cfg = load("assert(oxin.animations.style == 'rain')").expect("loads");
+        assert_eq!(cfg.animations.style, AnimStyle::Rain);
+        assert_eq!((cfg.animations.open, cfg.animations.close), (360, 380));
+
+        // The style is one member of the partial table; the times stay.
+        let cfg = load("oxin.animations = { style = 'fade', open = 150 }").expect("loads");
+        assert_eq!(cfg.animations.style, AnimStyle::Fade);
+        assert_eq!((cfg.animations.open, cfg.animations.close), (150, 380));
+
+        let err = load("oxin.animations = { style = 'rian' }").expect_err("a typo");
+        assert!(
+            err.contains("\"rain\" or \"fade\"") && err.contains("rian"),
+            "{err}"
+        );
+        let err = load("oxin.animations = { style = 1 }").expect_err("not a name");
+        assert!(err.contains("animations.style"), "{err}");
+    }
+
+    #[test]
+    fn the_rain_falls_in_the_border_colour_or_the_colours_given() {
+        assert!(
+            load("").expect("loads").rain_colors.is_empty(),
+            "follows the border"
+        );
+        let cfg = load("oxin.rain_colors = { { 0, 1, 0 }, { 0.5, 0.25, 1 } }").expect("loads");
+        assert_eq!(cfg.rain_colors, vec![(0.0, 1.0, 0.0), (0.5, 0.25, 1.0)]);
+        let cfg = load("oxin.rain_colors = { { 0, 1, 0 } }\noxin.rain_colors = {}").expect("loads");
+        assert!(
+            cfg.rain_colors.is_empty(),
+            "an empty list follows the border again"
+        );
+        let cfg =
+            load("oxin.rain_colors = { { 0, 1, 0 } }\noxin.rain_colors = nil").expect("loads");
+        assert!(cfg.rain_colors.is_empty(), "so does nil");
+
+        let err = load("oxin.rain_colors = { { 0, 1 } }").expect_err("two numbers");
+        assert!(
+            err.contains("rain_colors") && err.contains("three numbers"),
+            "{err}"
+        );
+        let err = load("oxin.rain_colors = { 0, 1, 0 }").expect_err("one colour, not a list");
+        assert!(err.contains("rain_colors"), "{err}");
+        let many = ["{ 0, 1, 0 }"; 9].join(", ");
+        let err = load(&format!("oxin.rain_colors = {{ {many} }}")).expect_err("too many");
+        assert!(err.contains("at most 8"), "{err}");
+        let err = load("oxin.rain_color = {}").expect_err("a typo");
+        assert!(err.contains("rain_colors"), "{err}");
+    }
+
+    #[test]
     fn tile_resize_is_on_by_default_and_a_boolean() {
         assert!(load("").expect("loads").tile_resize);
         let cfg = load(

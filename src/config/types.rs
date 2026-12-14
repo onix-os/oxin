@@ -262,6 +262,33 @@ impl Default for TileDrag {
     }
 }
 
+/// How a window opens and closes (`oxin.animations.style`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimStyle {
+    /// Glyphs rain down it, uncovering it as it opens and wiping it away as
+    /// it closes (`rain`).
+    Rain,
+    /// It fades and grows in, and fades and shrinks out.
+    Fade,
+}
+
+impl AnimStyle {
+    pub fn name(self) -> &'static str {
+        match self {
+            AnimStyle::Rain => "rain",
+            AnimStyle::Fade => "fade",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "rain" => Some(AnimStyle::Rain),
+            "fade" => Some(AnimStyle::Fade),
+            _ => None,
+        }
+    }
+}
+
 /// How long each kind of animation takes, in milliseconds; 0 turns that
 /// kind off (`oxin.animations`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -274,6 +301,8 @@ pub struct Animations {
     pub close: u32,
     /// One workspace sliding out as another slides in.
     pub workspace: u32,
+    /// How opening and closing look.
+    pub style: AnimStyle,
 }
 
 impl Animations {
@@ -290,6 +319,7 @@ impl Animations {
                 open: 0,
                 close: 0,
                 workspace: 0,
+                style: AnimStyle::Rain,
             }
         }
     }
@@ -299,9 +329,11 @@ impl Default for Animations {
     fn default() -> Self {
         Animations {
             layout: 200,
-            open: 150,
-            close: 150,
+            // Long enough to see the rain fall; a fade looks right at 150.
+            open: 360,
+            close: 380,
             workspace: 250,
+            style: AnimStyle::Rain,
         }
     }
 }
@@ -378,6 +410,9 @@ pub struct Config {
     /// mouse (`oxin.tile_resize`). Off, the click reaches the app.
     pub tile_resize: bool,
     pub animations: Animations,
+    /// `oxin.rain_colors`: the colours the rain falls in, one per column.
+    /// Empty: the focused border's colour.
+    pub rain_colors: Vec<(f32, f32, f32)>,
 }
 
 impl Default for Config {
@@ -411,6 +446,7 @@ impl Default for Config {
             tile_drag: TileDrag::default(),
             tile_resize: true,
             animations: Animations::default(),
+            rain_colors: Vec::new(),
         }
     }
 }

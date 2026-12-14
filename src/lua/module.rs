@@ -19,7 +19,7 @@
 use luna::{Callback, CallbackReturn, Context, Error, Execution, IntoValue, Table, Value};
 
 use crate::config::names::{mod_name, parse_mods};
-use crate::config::{Animations, Config, Direction, TileDrag, MOD_LOGO};
+use crate::config::{AnimStyle, Animations, Config, Direction, TileDrag, MOD_LOGO};
 
 use super::host::with_setting_target;
 
@@ -41,6 +41,7 @@ const SETTINGS: &[&str] = &[
     "tile_drag",
     "tile_resize",
     "animations",
+    "rain_colors",
     "gesture_handle",
     "keyboard",
     "cursor",
@@ -219,6 +220,7 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
     for (kind, ms) in animation_kinds(&cfg.animations) {
         animations.set(ctx, kind, i64::from(ms))?;
     }
+    animations.set(ctx, "style", cfg.animations.style.name())?;
     oxin.set_raw(
         &ctx,
         "animations".into_value(ctx),
@@ -440,6 +442,16 @@ fn apply<'gc>(
                     let mut animations = cfg.animations;
                     for (k, v) in t.iter(ctx) {
                         let k = want_string("animations", k)?;
+                        if k == "style" {
+                            let s = want_string("animations.style", v)?;
+                            animations.style = AnimStyle::from_name(&s).ok_or_else(|| {
+                                format!(
+                                    "oxin.animations.style: expected \"rain\" or \"fade\", \
+                                     got {s:?}"
+                                )
+                            })?;
+                            continue;
+                        }
                         let slot = match k.as_str() {
                             "layout" => &mut animations.layout,
                             "open" => &mut animations.open,
@@ -448,7 +460,7 @@ fn apply<'gc>(
                             other => {
                                 return Err(format!(
                                     "oxin.animations has no {other:?}; it takes layout, open, \
-                                     close and workspace, each in milliseconds"
+                                     close and workspace, each in milliseconds, and style"
                                 ))
                             }
                         };
@@ -471,6 +483,28 @@ fn apply<'gc>(
                 }
             };
         }
+        "rain_colors" => {
+            cfg.rain_colors = match value {
+                Value::Nil => Vec::new(),
+                other => {
+                    let t = want_table(name, other)?;
+                    let mut colors = Vec::new();
+                    for i in 1.. {
+                        let v = t.get_value(ctx, i);
+                        if v.is_nil() {
+                            break;
+                        }
+                        colors.push(want_number_triple(ctx, name, v)?);
+                    }
+                    if colors.len() > RAIN_COLORS_MAX {
+                        return Err(format!(
+                            "oxin.rain_colors: at most {RAIN_COLORS_MAX} colours"
+                        ));
+                    }
+                    colors
+                }
+            };
+        }
         "keys" | "hold" | "gestures" | "monitors" | "scratchpads" | "action" | "on" | "spawn"
         | "workspace" | "workspaces" => {
             return Err(format!(
@@ -482,6 +516,9 @@ fn apply<'gc>(
     }
     Ok(())
 }
+
+/// The most colours `oxin.rain_colors` takes.
+const RAIN_COLORS_MAX: usize = 8;
 
 /// The message for a name the module does not have. Naming the nearest known
 /// setting turns the common case — a typo — into a one-line fix.
