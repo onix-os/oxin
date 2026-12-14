@@ -48,10 +48,16 @@ oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true 
 -- oxin.tile_drag = false                             -- off: Mod+click reaches the app
 oxin.tile_resize = true                 -- Mod+right-drag moves a tiled window's edges
 
--- How long each animation takes, in milliseconds; 0 turns one off. Fading,
--- scaling and sliding need 0xin's own (GLES2) renderer.
-oxin.animations = { layout = 200, open = 150, close = 150, workspace = 250 }
+-- How long each animation takes, in milliseconds; 0 turns one off. Windows
+-- open and close in a Matrix-style rain of glyphs; style = "fade" fades and
+-- grows them instead, which looks right at open = 150, close = 150. The rain,
+-- fading, scaling and sliding need 0xin's own (GLES2) renderer.
+oxin.animations = { layout = 200, open = 360, close = 380, workspace = 250, style = "rain" }
 -- oxin.animations = false                -- all off
+
+-- The colours the rain falls in, one per column, up to eight. Unset, it is
+-- the focused border's colour, so a theme that sets that colours the rain.
+-- oxin.rain_colors = { { 0.35, 0.65, 1.0 }, { 0.6, 0.4, 1.0 }, { 0.3, 0.9, 0.8 } }
 
 -- Touch: whether the bottom gesture target draws a visible pill.
 oxin.gesture_handle = "visible"         -- visible | hidden

@@ -109,6 +109,7 @@ input, gestures included.
 | `src/wl.rs`              | Listening to wlroots signals; event-loop fd and timer sources       |
 | `src/later.rs`           | Work a handler leaves for once the current event is done            |
 | `src/anim.rs`            | Animations: the clock, windows gliding, opening and closing, workspaces sliding |
+| `src/rain.rs`            | The rain windows open and close in: its columns, cells and glyphs     |
 | `build.rs`, `wrapper.h`  | The FFI pipeline: pkg-config, wayland-scanner, bindgen              |
 
 This division isn't fixed in stone — it's a rule of thumb refined while

@@ -32,9 +32,9 @@ automatically to fill the screen instead of floating and overlapping.
   reported with its line and 0xin starts on defaults anyway.
 - **Plugins** — a neovim-shaped runtimepath (`plugin/` runs, `lua/` is required,
   `after/` last), so config somebody else wrote drops in as a directory.
-- **Animations** — windows glide to their new place when the tiles change, fade and
-  grow in as they open and shrink out as they close, and workspaces slide in and out
-  (`oxin.animations`).
+- **Animations** — windows glide to their new place when the tiles change, open and
+  close in a Matrix-style rain of glyphs (or fade and grow in and out), and workspaces
+  slide in and out (`oxin.animations`, `oxin.rain_colors`).
 - **Pointer + cursor** with click-to-focus, or focus-follows-mouse
   (`oxin.focus_follows_mouse = true`). Apps ask for their cursor by name
   (`cursor-shape-v1`), drawn from one theme for all, Adwaita unless you pick another
@@ -273,7 +273,9 @@ oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets
 oxin.cursor = { theme = "Adwaita", size = 24 }  -- unset: XCURSOR_THEME/SIZE, else these
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
-oxin.animations = { layout = 200, open = 150, close = 150, workspace = 250 }  -- ms; 0 or false: off
+oxin.animations = { layout = 200, open = 360, close = 380, workspace = 250,  -- ms; 0 or false: off
+                    style = "rain" }  -- how windows open and close: rain | fade
+oxin.rain_colors = { { 0.35, 0.65, 1.0 } }  -- the rain's colours, one per column; unset: the focused border's
 
 -- Explicit position for a named output (connector name, as logged:
 -- "output <name> online..."). Unlisted outputs keep auto-placement.
@@ -647,15 +649,24 @@ per frame. It only changes when a window resizes or focus moves.
 `animations` sets how long each animation takes, in milliseconds (at most
 5000): `layout` for a window gliding to its new place when the tiles change,
 its content stretched to the box on the way until the app redraws at its new
-size; `open` and `close` for a window fading and growing in, or fading and
-shrinking out; `workspace` for a switch sliding the old workspace out and the
-new one in. `0` turns one off, `oxin.animations = false` turns them all off,
-and `true` brings back the defaults. Gliding and sliding move on a spring:
+size; `open` and `close` for a window opening and closing; `workspace` for a
+switch sliding the old workspace out and the new one in. `0` turns one off,
+`oxin.animations = false` turns them all off, and `true` brings back the
+defaults. `style` says how windows open and close. `"rain"`, the default, is
+a Matrix-style rain of glyphs, after the floats of
+[hexe](https://github.com/termworks/hexe): columns of glyphs fall down the
+window, each a little sooner or later and faster or slower than the next,
+uncovering it as it opens and wiping it away as it closes. `"fade"` fades and
+grows a window in, and fades and shrinks it out; it looks right at about 150
+ms, the rain at about 360. `rain_colors` is a list of up to eight colours,
+each column falling in one of them; unset, the rain takes the focused
+border's colour, so it follows a theme that sets that. Gliding and sliding move on a spring:
 they ease in over a frame or two and settle gently, a change of plan mid-way
 carries on without a jerk, and each frame is timed by when the monitor shows
 it. Fading, scaling, stretching, and keeping a sliding workspace off the
-monitor next to it need 0xin's own renderer, so when wlroots draws (see above)
-windows still glide, at their own size, and the rest is instant. Nothing animates while you drag a window, which follows the
+monitor next to it need 0xin's own renderer, and so does the rain, so when
+wlroots draws (see above) windows still glide, at their own size, and the
+rest is instant. Nothing animates while you drag a window, which follows the
 pointer. While something moves, every monitor redraws in full each frame.
 
 `focus_follows_mouse = true` gives keyboard focus to the window the pointer
