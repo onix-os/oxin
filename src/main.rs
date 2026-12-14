@@ -26,6 +26,7 @@ mod config_watch;
 mod control;
 mod cursor;
 mod decoration;
+mod dnd;
 mod events;
 mod input;
 mod keybindings;
@@ -197,6 +198,8 @@ fn main() {
         let tree_special_floating = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_special_fullscreen = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_layer_overlay = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        // What an app drags (`dnd`) shows over everything, bar the lock.
+        let tree_drag_icons = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         // Always last: compositor fallback + ext-session-lock surfaces must
         // cover applications and every shell layer while the session is locked.
         let tree_session_lock = wlr::wlr_scene_tree_create(&mut (*scene).tree);
@@ -205,6 +208,8 @@ fn main() {
         // hit-testing to the seat (src/cursor.rs). Pointer devices get
         // attached in new_input.
         let cursor = cursor::setup(output_layout, scene, seat, event_loop);
+        // Drag-and-drop between and within apps: a browser tab, a file.
+        dnd::setup(cursor, tree_drag_icons);
 
         // Load user config (modifier, gap, background, keybindings). Falls back
         // to built-in defaults; `OXIN_MOD=alt` overrides the modifier for

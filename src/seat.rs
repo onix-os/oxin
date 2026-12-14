@@ -47,12 +47,23 @@ unsafe extern "C" fn handle_set_primary_selection(userdata: *mut c_void, data: *
 /// Give `surface` keyboard focus, telling it which keys and modifiers are
 /// already held (so a Shift held while focus moves still counts). Works with
 /// no keyboard at all too, so a click can always move focus.
+///
+/// Even during a drag (`dnd`). wlroots' drag holds the keyboard and would
+/// drop the change, leaving focus where the drag began: a workspace
+/// switched to on the way, or a launcher opened, would never get the keys
+/// once it is over. So then focus moves past the drag; keys still go
+/// nowhere until it ends.
 pub(crate) unsafe fn keyboard_enter(seat: *mut wlr::wlr_seat, surface: *mut wlr::wlr_surface) {
+    let enter = if (*seat).drag.is_null() {
+        wlr::wlr_seat_keyboard_notify_enter
+    } else {
+        wlr::wlr_seat_keyboard_enter
+    };
     let keyboard = wlr::wlr_seat_get_keyboard(seat);
     if keyboard.is_null() {
-        wlr::wlr_seat_keyboard_notify_enter(seat, surface, ptr::null(), 0, ptr::null());
+        enter(seat, surface, ptr::null(), 0, ptr::null());
     } else {
-        wlr::wlr_seat_keyboard_notify_enter(
+        enter(
             seat,
             surface,
             (*keyboard).keycodes.as_ptr(),

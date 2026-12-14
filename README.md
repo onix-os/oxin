@@ -39,6 +39,9 @@ automatically to fill the screen instead of floating and overlapping.
   (`oxin.focus_follows_mouse = true`). Apps ask for their cursor by name
   (`cursor-shape-v1`), drawn from one theme for all, Adwaita unless you pick another
   (`oxin.cursor`).
+- **Drag and drop** between and within apps (`wl_data_device`): a browser tab along its
+  tab bar or out into a window of its own, a file onto another app, with the app's icon
+  under the pointer.
 - Runs real **xdg-shell apps** (terminals, browsers, …), with their **menus and
   popups** — kept on screen near an edge, and nested submenus included.
 - Runs on a **real TTY** via libseat/logind, and **survives VT switching**

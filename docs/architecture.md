@@ -105,7 +105,7 @@ input, gestures included.
 | `src/layout.rs`          | The split tree (`Node`) and its pure operations — insert/remove/resize |
 | `src/tiling.rs`          | Tiling orchestration: syncs the tree to live state, directional focus/move, layer arrangement |
 | `src/output.rs`, `input.rs`, `toplevel.rs`, `layer_shell.rs`, `keybindings.rs`, … | Per-concern policy modules, and one per protocol (`session_lock.rs`, `text_input.rs`, `decoration.rs`, …) |
-| `src/seat.rs`, `cursor.rs`, `touchpad.rs`, `touch.rs` | Keyboards, pointer, touchpad and touchscreen input, gestures included |
+| `src/seat.rs`, `cursor.rs`, `touchpad.rs`, `touch.rs`, `dnd.rs` | Keyboards, pointer, touchpad and touchscreen input, gestures and drag-and-drop included |
 | `src/wl.rs`              | Listening to wlroots signals; event-loop fd and timer sources       |
 | `src/later.rs`           | Work a handler leaves for once the current event is done            |
 | `src/anim.rs`            | Animations: the clock, windows gliding, opening and closing, workspaces sliding |

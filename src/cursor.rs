@@ -59,6 +59,7 @@ pub(crate) struct Pointer {
     grabbing: bool,
     pub(crate) touch: touch::Touch,
     pub(crate) touchpad: touchpad::Touchpad,
+    pub(crate) dnd: crate::dnd::Dnd,
 }
 
 /// The pointer state of `cursor`. Used through the raw pointer, never a
@@ -110,6 +111,7 @@ pub(crate) unsafe fn setup(
         grabbing: false,
         touch: touch::Touch::default(),
         touchpad: touchpad::Touchpad::default(),
+        dnd: crate::dnd::Dnd::new(),
     }));
     (*cursor).data = p as *mut c_void;
     let ud = p as *mut c_void;
@@ -242,6 +244,12 @@ pub(crate) unsafe fn rebase(cursor: *mut wlr::wlr_cursor) {
     if (*(*p).seat).pointer_state.button_count > 0 {
         return;
     }
+    pointer_update(p, now_msec(), false);
+}
+
+/// A drag has just taken the pointer (`dnd`): offer it to whatever is under
+/// the cursor now.
+pub(crate) unsafe fn drag_enter(p: *mut Pointer) {
     pointer_update(p, now_msec(), false);
 }
 
@@ -383,6 +391,7 @@ unsafe fn pointer_update(p: *mut Pointer, time: u32, may_focus: bool) {
 
 unsafe fn process_motion(p: *mut Pointer, time: u32, may_focus: bool) {
     let (x, y) = ((*(*p).cursor).x, (*(*p).cursor).y);
+    crate::dnd::pointer_moved(p);
     // An active grab owns the cursor: the grabbed window follows it and no
     // client sees enter or motion until the grab ends. Only a hand movement
     // moves the window. A warp or a re-base comes from code that holds the

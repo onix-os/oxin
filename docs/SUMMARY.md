@@ -48,3 +48,4 @@
 - [Stage 35 — One Borrow of the Server](phases/stage-35-one-server-borrow.md)
 - [Stage 36 — Animations](phases/stage-36-animations.md)
 - [Stage 37 — A Special Workspace per Monitor](phases/stage-37-special-workspaces.md)
+- [Stage 38 — Drag and Drop](phases/stage-38-drag-and-drop.md)

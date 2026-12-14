@@ -279,6 +279,12 @@ unsafe fn output_box(p: *mut Pointer, lx: f64, ly: f64) -> Option<wlr::wlr_box> 
     Some(b.assume_init())
 }
 
+/// Where finger `touch_id` is in the layout, if it is down.
+pub(crate) unsafe fn layout_position(p: *mut Pointer, touch_id: i32) -> Option<(f64, f64)> {
+    let point = find(p, touch_id);
+    (!point.is_null()).then(|| (*point).last)
+}
+
 unsafe fn find(p: *mut Pointer, touch_id: i32) -> *mut Point {
     (*p).touch
         .points
@@ -750,6 +756,11 @@ unsafe extern "C" fn handle_motion(userdata: *mut c_void, data: *mut c_void) {
     }
     let at = layout_coords(p, e.touch, e.x, e.y);
     let (lx, ly) = at;
+    // Carrying a drag (`dnd`), the finger is for nothing else.
+    if crate::dnd::touch_moved(p, e.touch_id, e.time_msec, lx, ly) {
+        (*point).last = at;
+        return;
+    }
     let mask = (*p).gesture_mask;
     match (*point).kind {
         Kind::KeyboardHold => {
@@ -954,6 +965,7 @@ unsafe extern "C" fn handle_up(userdata: *mut c_void, data: *mut c_void) {
         release_hold(p, point);
     }
     if (*point).kind == Kind::Client {
+        crate::dnd::touch_lifting(p, e.touch_id);
         wlr::wlr_seat_touch_notify_up((*p).seat, e.time_msec, e.touch_id);
     }
     drop_point(p, point);
