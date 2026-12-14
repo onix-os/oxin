@@ -1,6 +1,12 @@
 //! Tiny line-based local control socket used by the bundled `0xinctl`:
 //! query the compositor (`workspaces`, `windows`) and drive it (`dispatch`
 //! any built-in action by its `oxin.action` name) from a script.
+//!
+//! Each request is read and answered right there in the event loop, so a
+//! client gets [`STALL`] to send it and to take the reply, and no more: one
+//! that connects and then sends nothing (a stuck script, `nc -U` left open)
+//! would otherwise hold up input and drawing until it went away. `events`
+//! bounds its subscribers the same way, by dropping one that falls behind.
 
 use crate::state::{Server, Toplevel};
 use crate::wallpaper;
@@ -13,6 +19,12 @@ use std::os::fd::AsRawFd;
 use std::os::raw::c_void;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::time::Duration;
+
+/// How long a client may take to send its request, and to take the reply.
+/// `0xinctl` sends the moment it connects, and a reply fits in the socket's
+/// buffer, so only a client that is stuck ever waits this long.
+const STALL: Duration = Duration::from_millis(100);
 
 fn socket_path() -> Result<PathBuf, String> {
     let runtime =
@@ -67,6 +79,13 @@ unsafe extern "C" fn handle_readable(userdata: *mut c_void, _data: *mut c_void) 
     let Some(Ok((mut stream, _))) = accepted else {
         return;
     };
+    // An accepted socket doesn't take the listener's nonblocking mode: unbounded,
+    // the read below waits for as long as the client likes.
+    if stream.set_read_timeout(Some(STALL)).is_err()
+        || stream.set_write_timeout(Some(STALL)).is_err()
+    {
+        return;
+    }
 
     let mut bytes = [0u8; 16 * 1024];
     let response = match stream.read(&mut bytes) {
