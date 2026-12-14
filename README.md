@@ -375,7 +375,9 @@ shown it is an ordinary floating window on the workspace you showed it on. Its
 window is recognised by app_id, so `cmd` has to set one (`kitty --class`,
 `foot --app-id`); a dialog it opens, or a second window with the same app_id, is
 an ordinary window. Without a `size`, a centered scratchpad uses `float_size` and
-a drop-down is full width and 40% high. Closing it (`Mod+Q`, or its program
+a drop-down is full width and 40% high. Hiding it and showing it again look like
+a window closing and opening: in the rain, or fading, as `oxin.animations` says
+(`open` and `close`; `0` makes it instant). Closing it (`Mod+Q`, or its program
 exiting) ends it, and the next press starts a fresh one. Any number can be
 defined, and gestures can toggle them too; `0xinctl scratchpad term` does the
 same from a script or a bar.

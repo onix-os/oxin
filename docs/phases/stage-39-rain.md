@@ -15,7 +15,9 @@ multiplexer:
   changes.
 
 It is the default open and close style. `style = "fade"` brings back fading
-and growing in, and fading and shrinking out (stage 36).
+and growing in, and fading and shrinking out (stage 36). A scratchpad hides
+and comes back the same way, as hexe's floats do: hiding it is its closing,
+showing it again its opening, with the same settings.
 
 **Gate:** *the `anim-rain` scenario passes on 0xin's own renderer, and on
 wlroots' drawing, where a window is just there and then just gone. It checks
@@ -27,8 +29,11 @@ that:*
   green glyphs fall;*
 - *none are left once the window is open, nor once it is gone.*
 
-*Its config makes the timing slow enough for a screenshot to land mid-way, and
-the rain pure green, so its glyphs can be counted. The fade scenarios
+*The `anim-scratchpad` scenario checks that a scratchpad hiding and coming
+back rains too, and is just gone and just back on wlroots' drawing.*
+
+*Their configs make the timing slow enough for a screenshot to land mid-way,
+and the rain pure green, so its glyphs can be counted. The fade scenarios
 (`anim-open`, `anim-close`) still pass with `style = "fade"`. Unit tests cover
 the rain's layout and the two settings.*
 
@@ -57,6 +62,10 @@ oxin.rain_colors = { { 0.35, 0.65, 1.0 }, { 0.6, 0.4, 1.0 } }   -- one per colum
   far along the animation is, `visible` gives what of the window shows and
   `quads` the tints and glyphs over it, all as boxes in the window. That part
   needs no GPU and is unit-tested.
+- **Scratchpads** (`src/scratchpad.rs`). Hiding one starts its closing
+  before its scene tree is switched off, so what rains away is a copy of it
+  as it was, as for a window that unmapped. Showing it again, or bringing it
+  over from another workspace, starts its opening once it is in place.
 - **Timing** (`src/anim.rs`). Opening and closing keep their clock (`Timer`)
   and carry the run's seed. Each frame, the window's `Look` holds the rain at
   that moment: easing out as it opens, and easing in and out as it closes, as

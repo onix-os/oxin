@@ -459,8 +459,9 @@ pub(crate) unsafe fn look(tl: *mut Toplevel) -> Option<Look> {
     (*tl).anim.look
 }
 
-/// `tl` has just been shown for the first time: fade and grow it in, or
-/// let the rain uncover it. Only our renderer can draw that.
+/// `tl` has just been shown for the first time, or a scratchpad shown
+/// again: fade and grow it in, or let the rain uncover it. Only our
+/// renderer can draw that.
 pub(crate) unsafe fn open(server: &Server, tl: *mut Toplevel) {
     let ms = server.config.animations.open;
     if ms == 0 || !server.own_render.active() {
@@ -476,9 +477,9 @@ pub(crate) unsafe fn open(server: &Server, tl: *mut Toplevel) {
     redraw_all(server);
 }
 
-/// `tl` is about to unmap: keep drawing it as it is now, fading and
-/// shrinking out, or wiped away by the rain. Only for a window on screen, and only our renderer can
-/// draw it.
+/// `tl` is about to unmap, or a scratchpad to hide: keep drawing it as it
+/// is now, fading and shrinking out, or wiped away by the rain. Only for a
+/// window on screen, and only our renderer can draw it.
 pub(crate) unsafe fn close(server: &mut Server, tl: *mut Toplevel) {
     let ms = server.config.animations.close;
     let node: *mut wlr::wlr_scene_node = &mut (*(*tl).scene_tree).node;

@@ -116,11 +116,16 @@ pub(crate) unsafe fn toggle(server: &mut Server, name: &str) -> Result<(), Strin
         Step::Show => {
             server.scratchpad_hidden.retain(|&w| w != tl);
             attach_here(server, tl, &spec);
+            // It comes back as a window opens (`oxin.animations`).
+            crate::anim::open(server, tl);
         }
         Step::Bring => {
             make_plain_floating(server, tl);
             detach(server, tl);
+            // Opening here, rather than gliding over from where it was.
+            crate::anim::forget(tl);
             attach_here(server, tl, &spec);
+            crate::anim::open(server, tl);
         }
         Step::Focus => {
             let a = active_workspace(server);
@@ -184,6 +189,8 @@ unsafe fn hide(server: &mut Server, tl: *mut Toplevel) {
     if server.grab_tl == tl {
         crate::input::end_grab(server);
     }
+    // It goes as a window closes (`oxin.animations`), from how it looks now.
+    crate::anim::close(server, tl);
     make_plain_floating(server, tl);
     detach(server, tl);
     // Nothing else will: refresh() only touches windows on a workspace.
