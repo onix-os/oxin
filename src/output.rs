@@ -122,7 +122,6 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         [0.0, 0.0, 0.0, SPECIAL_DIM],
     );
     scene::set_rect_enabled(dim, false);
-    let wallpaper = wallpaper::create_for_output(server, x, y, w, h);
     // Phone profiles opt into a small compositor-owned handle. Its larger
     // invisible touch target is in src/touch.rs.
     let gesture_handle = if server.config.has_keyboard_handle() {
@@ -178,7 +177,8 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         present_listener,
         destroy_listener,
         background,
-        wallpaper,
+        // Made in the background, once it is in the list (below).
+        wallpaper: ptr::null_mut(),
         gesture_handle,
         lock_fallback: std::ptr::null_mut(),
         frame_ctx,
@@ -202,6 +202,9 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         }
     }
     arrange_layers(server, idx);
+    // The background colour shows until the picture for this output is
+    // ready; the others are made again too, and look the same.
+    wallpaper::request(server);
 
     refresh(server); // tile any windows already belonging to this workspace
                      // The first output after none at all (startup, or every monitor having
@@ -548,11 +551,8 @@ pub(crate) unsafe fn rotate(server: &mut Server, name: &str, transform: u32) -> 
     // Re-derive exclusive-zone usable area against the new box.
     arrange_layers(server, idx);
 
-    // Re-decode the wallpaper at the new size for every output (reuses the
-    // same per-output sizing `wallpaper::set` already does).
-    if let Some(path) = server.config.wallpaper.clone() {
-        wallpaper::set(server, Some(&path))?;
-    }
+    // The wallpaper at the new size; the old one stays until it is ready.
+    wallpaper::request(server);
 
     // Re-tile every window into the new box.
     refresh(server);

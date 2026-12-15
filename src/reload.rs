@@ -99,7 +99,10 @@ unsafe fn apply(server: &mut Server, old: &Config) {
         }
     }
 
-    if server.config.wallpaper != old.wallpaper {
+    // The same file however it is written (`~/x.jpg`, `/home/me/x.jpg`) is
+    // no change: making it again costs a decode.
+    let path = |wallpaper: &Option<String>| wallpaper.as_deref().map(wallpaper::expand_home);
+    if path(&server.config.wallpaper) != path(&old.wallpaper) {
         let wanted = server.config.wallpaper.clone();
         if let Err(error) = wallpaper::set(server, wanted.as_deref()) {
             // The rest of the config is fine; keep the picture on screen and

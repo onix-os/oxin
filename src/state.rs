@@ -137,6 +137,8 @@ pub(crate) struct Server {
     pub(crate) watch_fd: Option<OwnedFd>,
     /// Pending debounce timer for a reload the watcher saw coming, or null.
     pub(crate) watch_timer: *mut crate::wl::Source,
+    /// The thread that decodes wallpapers, and which request is the newest.
+    pub(crate) wallpaper: crate::wallpaper::Loader,
     pub(crate) keyboard_visible: bool,
     /// Active pointer grab (Mod+drag on a floating window): what it does,
     /// which window, and the cursor position + window rect when it started —

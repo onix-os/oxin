@@ -515,6 +515,7 @@ pub(crate) mod tests {
             event_subscribers: Vec::new(),
             watch_fd: None,
             watch_timer: ptr::null_mut(),
+            wallpaper: Default::default(),
             keyboard_visible: false,
             grab: GrabMode::None,
             grab_tl: ptr::null_mut(),

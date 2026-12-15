@@ -89,7 +89,9 @@ Where things are: `src/xdg_shell.rs` has what 0xin reads from wlroots'
 toplevels and how popups get scene nodes and stay on screen;
 `src/layer_shell.rs` places bars and lifts their menus above windows;
 `src/scene.rs` has the solid rects and a `wlr_buffer` for pixels made on the
-CPU (the wallpaper, and the border corners `src/border.rs` draws);
+CPU (the wallpaper, which `src/wallpaper.rs` decodes and scales on a
+thread of its own and hands back through a socket the event loop watches,
+and the border corners `src/border.rs` draws);
 `src/seat.rs` the keyboards and the clipboard; `src/cursor.rs`,
 `src/touchpad.rs` and `src/touch.rs` pointer, touchpad and touchscreen
 input, gestures included.

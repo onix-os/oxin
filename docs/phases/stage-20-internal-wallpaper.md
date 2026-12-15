@@ -60,5 +60,9 @@ removes its image buffer.
 - Decoding occurs synchronously on a control request. The Triangle filter keeps
   this bounded enough for the current mobile/debug target; a worker-thread
   handoff can be added if very large images still cause visible latency.
+  *Since added:* a 20 MP photo froze the screen for over half a second, so
+  `src/wallpaper.rs` now decodes on a worker thread, once per change rather than
+  once per output, and scales by area averaging; the control request only
+  checks that the file is an image it can read.
 - The control socket currently exposes wallpaper operations only. It is the
   first implemented slice of the broader Stage 11 runtime-control design.

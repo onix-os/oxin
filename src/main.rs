@@ -276,6 +276,7 @@ fn main() {
             event_subscribers: Vec::new(),
             watch_fd: None,
             watch_timer: std::ptr::null_mut(),
+            wallpaper: Default::default(),
             keyboard_visible: false,
             grab: GrabMode::None,
             grab_tl: std::ptr::null_mut(),

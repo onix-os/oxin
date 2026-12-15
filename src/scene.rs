@@ -45,18 +45,23 @@ pub(crate) unsafe fn set_rect_color(rect: *mut wlr::wlr_scene_rect, color: [f32;
     wlr::wlr_scene_rect_set_color(rect, color.as_ptr());
 }
 
-/// An image under `tree` at (x, y): `pixels` are `width` x `height` RGBA,
-/// premultiplied, shown at that size in layout pixels (and scaled smoothly
-/// on an output whose scale isn't 1). Null if it couldn't be made.
+/// An image under `tree`, its top-left at layout (x, y), shown `width` x
+/// `height` layout pixels big. `pixels` are `px_width` x `px_height` RGBA,
+/// premultiplied: an output whose scale isn't 1 gets its own pixel size, so
+/// it is sharp there, and anything else is scaled smoothly. Null if it
+/// couldn't be made.
+#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn add_image(
     tree: *mut wlr::wlr_scene_tree,
     x: i32,
     y: i32,
     width: i32,
     height: i32,
-    pixels: &[u8],
+    px_width: i32,
+    px_height: i32,
+    pixels: Vec<u8>,
 ) -> *mut wlr::wlr_scene_buffer {
-    let buffer = pixel_buffer(width, height, pixels.to_vec());
+    let buffer = pixel_buffer(px_width, px_height, pixels);
     if buffer.is_null() {
         return ptr::null_mut();
     }

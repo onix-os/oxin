@@ -522,8 +522,12 @@ live at `pack/<any>/start/<name>/`. Load order is `init.lua`, then `plugin/`, th
 `after/`. One plugin raising does not stop the others, and `--noplugin` (or
 `OXIN_NOPLUGIN=1`) starts without any.
 
-PNG and JPEG wallpapers are decoded by 0xin itself and cover-scaled per output;
-no external wallpaper program is required. Change or clear the running
+PNG and JPEG wallpapers are decoded by 0xin itself and cover-scaled per output,
+at each monitor's own pixel size, so a scaled screen gets a sharp picture; no
+external wallpaper program is required. Decoding happens on a thread of its
+own, so even a large photo never holds up the screen or the pointer: the old
+picture stays until the new one is ready, a moment later, and the log says how
+long it took (`wallpaper ready in N ms`). Change or clear the running
 wallpaper without restarting:
 
 ```sh
@@ -531,8 +535,10 @@ wallpaper without restarting:
 0xinctl wallpaper clear
 ```
 
-Runtime changes last until 0xin exits. Set `wallpaper =` in the config to make
-the selection persistent across sessions.
+`0xinctl wallpaper` answers as soon as it knows the file is an image it can
+read, and refuses one it can't. Runtime changes last until 0xin exits, or until
+a reload brings back a different `oxin.wallpaper` from the config. Set
+`wallpaper =` in the config to make the selection persistent across sessions.
 
 Toggle a [scratchpad](#scratchpads) — from a bar button or a script — exactly as
 its key does:
@@ -731,7 +737,7 @@ reappear correctly.
 | `src/main.rs`             | Compositor orchestrator + all policy (layout, workspaces, input, keybindings) |
 | `src/config/`             | Config vocabulary, built-in keymap, key/modifier name resolution |
 | `src/lua/`                | Embedded Lua: VM, the `oxin` module, registrars, events, plugins |
-| `src/wallpaper.rs`        | Internal PNG/JPEG decoder + wlroots wallpaper buffers      |
+| `src/wallpaper.rs`        | PNG/JPEG wallpapers, decoded and scaled on a worker thread |
 | `src/control.rs`          | Local runtime-control socket                               |
 | `src/reload.rs`, `src/config_watch.rs` | Live config reload, and the inotify watcher that triggers it on save |
 | `src/render/`             | 0xin's own GLES2 renderer: draws each output frame         |
