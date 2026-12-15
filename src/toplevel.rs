@@ -767,13 +767,18 @@ unsafe fn remove_window(server: &mut Server, tl: *mut Toplevel) {
     if server.grab_tl == tl {
         crate::input::end_grab(server);
     }
+    // Only the window you were in hands focus on; one closing behind it
+    // leaves focus where it is.
+    let had_focus = focused_window(server) == Some(tl);
     crate::workspaces::detach(server, tl);
     // A hidden scratchpad is on no workspace; it can still go away.
     server.scratchpad_hidden.retain(|&w| w != tl);
     refresh(server);
     if !server.outputs.is_empty() {
         let a = active_workspace(server);
-        if !server.workspaces[a].windows.is_empty() {
+        if had_focus {
+            crate::workspaces::refocus(server, a);
+        } else if !server.workspaces[a].windows.is_empty() {
             let f = server.workspaces[a].focused;
             focus_index(server, f);
         }

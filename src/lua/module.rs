@@ -38,6 +38,7 @@ const SETTINGS: &[&str] = &[
     "border_color_unfocused",
     "float_size",
     "focus_follows_mouse",
+    "cursor_follows_focus",
     "tile_drag",
     "tile_resize",
     "animations",
@@ -204,6 +205,7 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
         ("shortcuts_inhibit", cfg.shortcuts_inhibit),
         ("virtual_keyboard_binds", cfg.virtual_keyboard_binds),
         ("focus_follows_mouse", cfg.focus_follows_mouse),
+        ("cursor_follows_focus", cfg.cursor_follows_focus),
         ("tile_resize", cfg.tile_resize),
     ] {
         oxin.set_raw(&ctx, name.into_value(ctx), on.into_value(ctx))?;
@@ -395,6 +397,7 @@ fn apply<'gc>(
         "shortcuts_inhibit" => cfg.shortcuts_inhibit = want_boolean(name, value)?,
         "virtual_keyboard_binds" => cfg.virtual_keyboard_binds = want_boolean(name, value)?,
         "focus_follows_mouse" => cfg.focus_follows_mouse = want_boolean(name, value)?,
+        "cursor_follows_focus" => cfg.cursor_follows_focus = want_boolean(name, value)?,
         "tile_resize" => cfg.tile_resize = want_boolean(name, value)?,
         "tile_drag" => {
             cfg.tile_drag = match value {

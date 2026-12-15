@@ -295,6 +295,12 @@ pub(crate) unsafe fn surface_at(
     scene_surface_at(p, lx, ly).map(|(surface, sx, sy, _)| (surface, sx, sy))
 }
 
+/// The surface under the cursor where it rests now; None over the bare
+/// background.
+pub(crate) unsafe fn surface_under(cursor: *mut wlr::wlr_cursor) -> Option<*mut wlr::wlr_surface> {
+    surface_at(pointer(cursor), (*cursor).x, (*cursor).y).map(|(surface, _, _)| surface)
+}
+
 /// Give keyboard focus to what a click, tap or hover landed on, and keep
 /// the policy's own focus record in step. Only what can take the keyboard
 /// does: windows, a lock screen, a layer surface that asks for keys. An

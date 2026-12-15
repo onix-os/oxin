@@ -134,5 +134,17 @@ pub(crate) fn default_binds(modifier: u32) -> Vec<Bind> {
         keysym: key("A"),
         action: Action::MoveToSpecial { follow: true },
     });
+    // From monitor to monitor. Up and down, since left and right on this
+    // chord are commonly the neighbouring workspaces.
+    binds.push(Bind {
+        mods: m | MOD_ALT,
+        keysym: key("Down"),
+        action: Action::FocusMonitorNext,
+    });
+    binds.push(Bind {
+        mods: m | MOD_ALT,
+        keysym: key("Up"),
+        action: Action::FocusMonitorPrevious,
+    });
     binds
 }

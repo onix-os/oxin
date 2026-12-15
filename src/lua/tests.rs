@@ -639,6 +639,26 @@ mod settings {
     }
 
     #[test]
+    fn the_cursor_follows_focus_unless_told_not_to() {
+        let cfg = load("").expect("loads");
+        assert!(
+            cfg.cursor_follows_focus,
+            "focus keys take the pointer along"
+        );
+        let cfg = load(
+            r#"
+                assert(oxin.cursor_follows_focus == true)
+                oxin.cursor_follows_focus = false
+                assert(oxin.cursor_follows_focus == false)
+            "#,
+        )
+        .expect("loads");
+        assert!(!cfg.cursor_follows_focus);
+        let err = load("oxin.cursor_follows_focus = 1").expect_err("a number is not a switch");
+        assert!(err.contains("true or false"), "{err}");
+    }
+
+    #[test]
     fn remote_desktop_switches_are_booleans_with_safe_defaults() {
         let cfg = load("").expect("loads");
         assert!(
@@ -1054,6 +1074,36 @@ mod registrars {
         assert_eq!(
             bind_for(&cfg, cfg.modifier, "Pause"),
             Some(&Action::PassKeys)
+        );
+    }
+
+    #[test]
+    fn super_alt_up_and_down_go_from_monitor_to_monitor() {
+        let cfg = load("").unwrap();
+        let mods = cfg.modifier | MOD_ALT;
+        assert_eq!(
+            bind_for(&cfg, mods, "Down"),
+            Some(&Action::FocusMonitorNext)
+        );
+        assert_eq!(
+            bind_for(&cfg, mods, "Up"),
+            Some(&Action::FocusMonitorPrevious)
+        );
+        // Named like the rest, so a config can put them elsewhere.
+        let cfg = load(
+            r#"
+                oxin.keys["MOD+period"] = oxin.action.focus_monitor_next
+                oxin.keys["MOD+comma"]  = oxin.action.focus_monitor_prev
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            bind_for(&cfg, cfg.modifier, "period"),
+            Some(&Action::FocusMonitorNext)
+        );
+        assert_eq!(
+            bind_for(&cfg, cfg.modifier, "comma"),
+            Some(&Action::FocusMonitorPrevious)
         );
     }
 

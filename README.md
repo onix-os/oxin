@@ -232,7 +232,8 @@ main session. More detail and verification recipes are in
 | `Mod + Return`      | Open the terminal                   |
 | `Mod + Q`           | Close the focused window            |
 | `Mod + Shift + Q`   | Quit 0xin                        |
-| `Mod + H/J/K/L`     | Focus the window left/down/up/right |
+| `Mod + H/J/K/L`     | Focus the window left/down/up/right (the pointer goes along) |
+| `Mod + Alt + Down/Up` | Focus the next/previous monitor   |
 | `Mod + Shift + H/J/K/L` | Move the focused window left/down/up/right |
 | `Mod + F`           | Toggle fullscreen for the focused window |
 | `Mod + V`           | Toggle floating for the focused window |
@@ -270,6 +271,7 @@ oxin.border_width   = 0
 oxin.border_color_focused   = { 0.35, 0.65, 1.0 }
 oxin.border_color_unfocused = { 0.25, 0.25, 0.25 }
 oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets focus
+oxin.cursor_follows_focus   = true   -- false: focus keys leave the pointer where it is
 oxin.cursor = { theme = "Adwaita", size = 24 }  -- unset: XCURSOR_THEME/SIZE, else these
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
@@ -677,7 +679,19 @@ the mouse inside a window, or across a gap, never undoes focus you moved with
 the keyboard. Holding a button (a text selection, a drag) keeps focus where the
 press was. Bars, popups and an on-screen keyboard are never focused by hover,
 and hover never takes focus from a lock screen or a focused layer surface such
-as a launcher. Off by default: click to focus.
+as a launcher. Off by default: click to focus. With it on, when the focused
+window goes away (closed, a scratchpad hidden, sent to another workspace),
+focus falls to the window the pointer rests on, as in Hyprland, rather than to
+the next one in the workspace's list.
+
+The other way round, `cursor_follows_focus = true` (the default) takes the
+pointer to the middle of the window a focus key picks (`focus`, `focus_next`,
+`focus_prev`), so the pointer and the keyboard agree, as Hyprland does unless
+`cursor:no_warps`. The warp itself never moves focus, not even onto a float
+covering the middle of a tile. `focus_monitor_next` and `focus_monitor_prev`
+(`Mod + Alt + Down/Up`) go from monitor to monitor in layout order, left to
+right, wrapping round: the monitor's focused window gets focus, and the pointer
+goes to it, or to the monitor's middle when it shows none.
 
 `Mod + left-drag` on a tiled window picks it out of its place. Drop it near an
 edge of another window and that window splits, the dragged one taking that side:

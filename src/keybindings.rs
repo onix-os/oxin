@@ -32,6 +32,21 @@ pub(crate) unsafe fn focus_index(server: &mut Server, idx: usize) {
     crate::seat::focus_toplevel(server.seat, (*server.workspaces[a].windows[i]).xdg_toplevel);
 }
 
+/// A focus key picked window `idx` (wrapped) of the focused output's
+/// workspace: focus it, and when that is another window, take the pointer
+/// along (`oxin.cursor_follows_focus`).
+unsafe fn focus_by_key(server: &mut Server, idx: usize) {
+    let a = active_workspace(server);
+    let before = server.workspaces[a].focused;
+    focus_index(server, idx);
+    let ws = &server.workspaces[a];
+    if ws.focused != before {
+        if let Some(&tl) = ws.windows.get(ws.focused) {
+            crate::workspaces::warp_to_window(server, tl);
+        }
+    }
+}
+
 /// Ask the focused window of the focused output's workspace to close.
 unsafe fn close_focused(server: &Server) {
     if server.outputs.is_empty() {
@@ -351,18 +366,18 @@ pub(crate) unsafe fn dispatch_action(server: &mut Server, action: Action) {
         Action::Quit => wlr::wl_display_terminate(server.display),
         Action::FocusNext if n > 0 => {
             let f = server.workspaces[active_workspace(server)].focused;
-            focus_index(server, f + 1);
+            focus_by_key(server, f + 1);
         }
         Action::FocusPrev if n > 0 => {
             let f = server.workspaces[active_workspace(server)].focused;
-            focus_index(server, f + n - 1);
+            focus_by_key(server, f + n - 1);
         }
         Action::FocusNext | Action::FocusPrev => {}
         Action::MoveFocus(dir) if n > 0 => {
             let a = active_workspace(server);
             let f = server.workspaces[a].focused;
             if let Some(i) = spatial_neighbor(server, a, f, dir) {
-                focus_index(server, i);
+                focus_by_key(server, i);
             }
         }
         Action::MoveWindow(dir) if n > 0 => {
@@ -438,6 +453,8 @@ pub(crate) unsafe fn dispatch_action(server: &mut Server, action: Action) {
         Action::WorkspaceNext | Action::WorkspacePrevious => {}
         Action::ToggleSpecial => workspaces::toggle_special(server),
         Action::MoveToSpecial { follow } => workspaces::move_to_special(server, follow),
+        Action::FocusMonitorNext => workspaces::focus_monitor(server, true),
+        Action::FocusMonitorPrevious => workspaces::focus_monitor(server, false),
         Action::KeyboardShow => set_keyboard_visible(server, true),
         Action::KeyboardHide => set_keyboard_visible(server, false),
         Action::KeyboardToggle => set_keyboard_visible(server, !server.keyboard_visible),

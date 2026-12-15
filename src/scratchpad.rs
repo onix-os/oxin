@@ -26,7 +26,7 @@ use crate::keybindings::focus_index;
 use crate::state::{Server, Toplevel};
 use crate::tiling::{active_output, active_workspace, refresh};
 use crate::toplevel::{place_floating_at, set_floating, set_fullscreen};
-use crate::workspaces::{detach, focus_windows_of};
+use crate::workspaces::{detach, refocus};
 
 /// How long a spawned scratchpad may take to map before another toggle
 /// starts it again (a `cmd` that failed must not block it for good).
@@ -199,7 +199,7 @@ unsafe fn hide(server: &mut Server, tl: *mut Toplevel) {
     server.scratchpad_hidden.push(tl);
     refresh(server);
     // Keys go back to what is under it rather than to a hidden window.
-    focus_windows_of(server, active_workspace(server));
+    refocus(server, active_workspace(server));
 }
 
 /// The size a scratchpad is shown at on the focused output, in logical

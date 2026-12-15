@@ -23,6 +23,8 @@ pub(crate) const PLAIN_ACTIONS: &[(&str, Action)] = &[
     ("focus_prev", Action::FocusPrev),
     ("workspace_next", Action::WorkspaceNext),
     ("workspace_prev", Action::WorkspacePrevious),
+    ("focus_monitor_next", Action::FocusMonitorNext),
+    ("focus_monitor_prev", Action::FocusMonitorPrevious),
     (
         "move_to_workspace_next",
         Action::MoveToWorkspaceNext { follow: true },

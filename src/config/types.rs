@@ -69,6 +69,11 @@ pub enum Action {
     /// `r-1`).
     WorkspaceNext,
     WorkspacePrevious,
+    /// Focus the next/previous monitor, in layout order (left to right, then
+    /// top to bottom), wrapping round: its window that had focus, with the
+    /// pointer going along (Hyprland's `focusmonitor +1` / `-1`).
+    FocusMonitorNext,
+    FocusMonitorPrevious,
     /// Show or hide the focused output's special workspace: its own windows
     /// over everything the output shows, which is dimmed behind them.
     ToggleSpecial,
@@ -399,6 +404,11 @@ pub struct Config {
     /// keyboard navigation is not undone by the mouse moving. Off by default:
     /// click to focus.
     pub focus_follows_mouse: bool,
+    /// Whether a focus key (`move_focus`, `focus_next`/`focus_prev`) takes
+    /// the pointer to the middle of the window it focuses, so pointer and
+    /// keyboard focus agree. On by default, as Hyprland warps unless
+    /// `cursor:no_warps`.
+    pub cursor_follows_focus: bool,
     /// `oxin.cursor`: the cursor theme and size, for the cursors 0xin draws
     /// and, through `XCURSOR_THEME`/`XCURSOR_SIZE`, the apps it starts.
     /// Unset, what the session asked for, else Adwaita at 24
@@ -441,6 +451,7 @@ impl Default for Config {
             shortcuts_inhibit: true,
             virtual_keyboard_binds: false,
             focus_follows_mouse: false,
+            cursor_follows_focus: true,
             cursor_theme: None,
             cursor_size: None,
             tile_drag: TileDrag::default(),

@@ -9,6 +9,9 @@ oxin.border_color_focused = { 1.0, 0.0, 0.0 }
 oxin.border_color_unfocused = { 0.0, 0.0, 1.0 }
 oxin.virtual_keyboard_binds = true
 oxin.focus_follows_mouse = true
+-- Focus keys leave the pointer where it is, as the scenarios written before
+-- it moved along expect; focus-follow turns it on.
+oxin.cursor_follows_focus = false
 -- Screenshots right after a change see where windows end up; the
 -- animation scenarios turn them back on.
 oxin.animations = false

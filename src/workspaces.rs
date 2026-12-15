@@ -420,6 +420,76 @@ pub(crate) unsafe fn focus_windows_of(server: &mut Server, id: usize) {
     }
 }
 
+/// The focused window just left workspace `id`'s screen (closed, hidden, or
+/// sent elsewhere): give focus on. With `focus_follows_mouse`, to the window
+/// the pointer rests on, when it is one of `id`'s, as Hyprland does — hover
+/// focus can't, since the pointer never entered it. Otherwise, or when the
+/// pointer is over none, to `id`'s own focused window. Call after `refresh`,
+/// so the scene shows what is left.
+pub(crate) unsafe fn refocus(server: &mut Server, id: usize) {
+    if server.config.focus_follows_mouse && !server.locked {
+        // A closing window's copy, still fading where it was, takes no
+        // input (`anim::copy_children`): this sees what is under it.
+        if let Some(surface) = crate::cursor::surface_under(server.cursor) {
+            let root = crate::wlr::wlr_surface_get_root_surface(surface);
+            let ws = &server.workspaces[id];
+            let hit = ws
+                .windows
+                .iter()
+                .position(|&tl| crate::xdg_shell::surface((*tl).xdg_toplevel) == root);
+            if let Some(i) = hit {
+                let tl = ws.windows[i];
+                server.workspaces[id].focused = i;
+                crate::seat::focus_toplevel(server.seat, (*tl).xdg_toplevel);
+                return;
+            }
+        }
+    }
+    focus_windows_of(server, id);
+}
+
+/// Keyboard focus moved to `tl` by a key: with `cursor_follows_focus`, take
+/// the pointer to the middle of it, so pointer and keyboard agree (Hyprland
+/// warps the same way unless `cursor:no_warps`). A warp is not a hand
+/// movement, so it never moves focus itself — not even to a float that
+/// covers the middle of a tile.
+pub(crate) unsafe fn warp_to_window(server: &Server, tl: *mut Toplevel) {
+    if !server.config.cursor_follows_focus {
+        return;
+    }
+    crate::cursor::warp(
+        server.cursor,
+        f64::from((*tl).x) + f64::from((*tl).w) / 2.0,
+        f64::from((*tl).y) + f64::from((*tl).h) / 2.0,
+    );
+}
+
+/// Hyprland's `focusmonitor +1` / `-1`: focus the next (or previous) output
+/// in layout order, left to right then top to bottom, wrapping round. The
+/// window it last had focused gets focus back, and the pointer — which is
+/// what decides the focused output — goes to its middle; to the output's
+/// middle when it shows no window or `cursor_follows_focus` is off.
+pub(crate) unsafe fn focus_monitor(server: &mut Server, forward: bool) {
+    let n = server.outputs.len();
+    if n < 2 || server.locked {
+        return;
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| (server.outputs[i].x, server.outputs[i].y));
+    let here = active_output(server);
+    let at = order.iter().position(|&i| i == here).unwrap_or(0);
+    let step = if forward { 1 } else { n - 1 };
+    let target = order[(at + step) % n];
+    let id = shown_on(server, target);
+    let ws = &server.workspaces[id];
+    match ws.windows.get(ws.focused) {
+        Some(&tl) if server.config.cursor_follows_focus => warp_to_window(server, tl),
+        _ => warp_to(server, target),
+    }
+    focus_windows_of(server, id);
+    eprintln!("0xin: focused output {}", server.outputs[target].name);
+}
+
 /// Move the cursor to the middle of output `out`, which makes it the focused
 /// output (`tiling::active_output` follows the cursor).
 pub(crate) unsafe fn warp_to(server: &Server, out: usize) {
@@ -566,7 +636,7 @@ pub(crate) unsafe fn move_focused_window(server: &mut Server, id: usize, follow:
     } else {
         // The destination may or may not be on screen somewhere.
         refresh(server);
-        focus_windows_of(server, from);
+        refocus(server, from);
     }
 }
 
