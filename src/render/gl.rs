@@ -167,7 +167,7 @@ void main() {
 }
 ";
 
-/// The rain's glyphs (`crate::rain`), many in one draw: each vertex brings
+/// The rain's glyphs (`kine::effects::rain`), many in one draw: each vertex brings
 /// its place in buffer pixels, where it is in the glyph texture, and its
 /// colour (premultiplied), which the glyph's alpha cuts.
 const GLYPH_VERT: &str = "
@@ -323,10 +323,11 @@ unsafe fn tex_program(extension: &str, sampler: &str, sample: &str) -> Result<Te
     })
 }
 
-/// Compile the glyph program and upload the glyphs (`rain::atlas`), once.
+/// Compile the glyph program and upload the rain's glyphs (kine's `atlas`),
+/// once.
 unsafe fn glyph_program() -> Result<GlyphProgram, String> {
     let program = link(GLYPH_VERT, &format!("{PRECISION}{GLYPH_FRAG}"))?;
-    let (w, h, pixels) = crate::rain::atlas();
+    let (w, h, pixels) = kine::effects::rain::atlas();
     let mut atlas = 0;
     glGenTextures(1, &mut atlas);
     glBindTexture(TEXTURE_2D, atlas);

@@ -55,7 +55,10 @@ oxin.rain_colors = { { 0.35, 0.65, 1.0 }, { 0.6, 0.4, 1.0 } }   -- one per colum
 
 ## How it works
 
-- **Laying the rain out** (`src/rain.rs`). The window, with its border, is
+- **Laying the rain out** (`src/rain.rs`, since moved to kine's
+  `kine::effects::rain`, which forn and krax share; 0xin pins it in
+  `Cargo.toml`, and a fingerprint test in `src/anim.rs` holds it to the rain
+  described here). The window, with its border, is
   cut into cells of 12 × 18 logical pixels. Each column gets its start,
   speed, trail length and colour from a hash of its number and the run's
   seed, as hexe does, so every window falls a little differently. From how

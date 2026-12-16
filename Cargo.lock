@@ -210,6 +210,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "kine"
+version = "0.1.2"
+source = "git+https://github.com/sn3rt/kine?tag=v0.1.2#66e521201de80959ef277aa4ad25741d60ba7199"
+
+[[package]]
 name = "libc"
 version = "0.2.186"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -332,6 +337,7 @@ version = "0.2.0"
 dependencies = [
  "bindgen",
  "image",
+ "kine",
  "luna",
  "pkg-config",
 ]

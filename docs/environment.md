@@ -133,9 +133,15 @@ So on Arch, use Nix to *build* and `cargo` to *run* — which is the order this 
 already recommends. The same caveat applies to running the compositor out of `nix
 develop`; building there is fine.
 
-The `luna` dependency is a git tag, so `cargoLock.outputHashes` carries a hash for it.
-It only ever changes when the tag in `Cargo.toml` does: set it to `lib.fakeHash`, run
-`nix build`, and copy the `got:` hash from the error.
+The `luna` and `kine` dependencies are git tags, so `cargoLock.outputHashes` carries a
+hash for each. One only ever changes when its tag in `Cargo.toml` does: set it to
+`lib.fakeHash`, run `nix build`, and copy the `got:` hash from the error.
+
+Moving kine to a new tag: change the tag in `Cargo.toml`, run `cargo update -p kine`,
+update its hash as above, and run `cargo test`. `the_rain_still_falls_as_it_did`
+(`src/anim.rs`) fails if the new kine rains differently from before; look at it, and
+record the new fingerprint if the change is meant. The spring and finger tests there
+catch a change in how windows and workspaces move.
 
 ### As a NixOS session
 

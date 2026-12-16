@@ -221,24 +221,28 @@ unsafe fn rain(
     let (x, y) = (lx - geom.ox - bw, ly - geom.oy - bw);
     let size = (size.0 + 2 * bw, size.1 + 2 * bw);
     let to_buffer = |r: crate::anim::Rect| geom.to_buffer(&Rect::new(x + r.x, y + r.y, r.w, r.h));
+    // kine lays the rain out, in cells of its own size.
+    use kine::effects::rain::{atlas_box, CELL_H, CELL_W};
     let mask = Region(
-        rain.visible(size.0, size.1)
+        rain.visible_rects(size.0, size.1, CELL_W, CELL_H)
             .into_iter()
             .map(to_buffer)
             .collect(),
     );
-    let c = server.config.border_color_focused;
-    let colors = if server.config.rain_colors.is_empty() {
-        vec![c]
+    let colors: Vec<[f32; 3]> = if server.config.rain_colors.is_empty() {
+        vec![server.config.border_color_focused]
     } else {
         server.config.rain_colors.clone()
-    };
+    }
+    .into_iter()
+    .map(|(r, g, b)| [r, g, b])
+    .collect();
     let quads = rain
-        .quads(size.0, size.1, &colors)
+        .pixel_quads(size.0, size.1, CELL_W, CELL_H, &colors)
         .into_iter()
         .map(|q| GlyphQuad {
             dst: to_buffer(q.rect),
-            src: crate::rain::atlas_box(q.glyph),
+            src: atlas_box(q.glyph),
             color: q.color,
         })
         .collect();
