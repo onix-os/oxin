@@ -9,11 +9,11 @@
 
 use std::mem;
 
-use crate::config::Config;
+use crate::config::{Config, MonitorConfig};
 use crate::keybindings::cancel_hold;
 use crate::lua;
 use crate::state::Server;
-use crate::{output, tiling, toplevel, wallpaper};
+use crate::{monitors, output, tiling, toplevel, wallpaper};
 
 /// Load the config again and apply it, or leave the session as it was.
 ///
@@ -129,10 +129,29 @@ unsafe fn apply(server: &mut Server, old: &Config) {
         server.config.virtual_keyboard_height,
     );
 
-    if server.config.monitors != old.monitors {
+    // A layout switched at runtime (`monitor_layout` action) stays through
+    // a reload that leaves the setting alone: a theme script's reload must
+    // not put the monitors back.
+    if server.config.monitor_layout != old.monitor_layout {
+        monitors::switch(server, Some(server.config.monitor_layout));
+    } else if server.config.monitors != old.monitors {
+        monitors::arrange(server);
+    }
+    let rescaled: Vec<&str> = server
+        .outputs
+        .iter()
+        .filter(|o| {
+            let scale = |monitors: &[MonitorConfig]| {
+                monitors.iter().find(|m| m.name == o.name).map(|m| m.scale)
+            };
+            scale(&server.config.monitors) != scale(&old.monitors)
+        })
+        .map(|o| o.name.as_str())
+        .collect();
+    if !rescaled.is_empty() {
         eprintln!(
-            "0xin: reload: oxin.monitors changed; it applies when a monitor is \
-             next connected"
+            "0xin: reload: a new scale for {} applies when it is next connected",
+            rescaled.join(", ")
         );
     }
 

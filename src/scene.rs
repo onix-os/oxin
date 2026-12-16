@@ -82,6 +82,18 @@ pub(crate) unsafe fn add_image(
 }
 
 /// Remove an image made by `add_image`; null is a no-op.
+/// Move an image to `x`,`y` and draw it `width` x `height` there.
+pub(crate) unsafe fn place_image(
+    node: *mut wlr::wlr_scene_buffer,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
+    wlr::wlr_scene_buffer_set_dest_size(node, width, height);
+    wlr::wlr_scene_node_set_position(&mut (*node).node, x, y);
+}
+
 pub(crate) unsafe fn destroy_image(node: *mut wlr::wlr_scene_buffer) {
     if !node.is_null() {
         wlr::wlr_scene_node_destroy(&mut (*node).node);

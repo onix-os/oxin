@@ -271,6 +271,25 @@ unsafe fn carry_floating(
     (*tl).y = y.clamp(ty, (ty + th - (*tl).h).max(ty));
 }
 
+/// Output `out` moved in the layout (`monitors::arrange`); its usable area
+/// was `from`. The floating windows of its workspaces keep their place on
+/// it, and all their windows jump there with it rather than glide across.
+pub(crate) unsafe fn output_moved(server: &mut Server, out: usize, from: (i32, i32, i32, i32)) {
+    let to = usable(server, out);
+    let name = &server.outputs[out].name;
+    for (_, ws) in server.workspaces.iter() {
+        if ws.monitor != *name {
+            continue;
+        }
+        for &tl in &ws.windows {
+            if (*tl).floating && !(*tl).fullscreen {
+                carry_floating(tl, Some(from), to);
+            }
+            crate::anim::jump(tl);
+        }
+    }
+}
+
 /// A floating window placed for output `from` is going to workspace `id`: if
 /// that workspace belongs to another output, take the window along, keeping
 /// its place relative to the output.

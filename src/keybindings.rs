@@ -455,6 +455,7 @@ pub(crate) unsafe fn dispatch_action(server: &mut Server, action: Action) {
         Action::MoveToSpecial { follow } => workspaces::move_to_special(server, follow),
         Action::FocusMonitorNext => workspaces::focus_monitor(server, true),
         Action::FocusMonitorPrevious => workspaces::focus_monitor(server, false),
+        Action::MonitorLayout(layout) => crate::monitors::switch(server, layout),
         Action::KeyboardShow => set_keyboard_visible(server, true),
         Action::KeyboardHide => set_keyboard_visible(server, false),
         Action::KeyboardToggle => set_keyboard_visible(server, !server.keyboard_visible),

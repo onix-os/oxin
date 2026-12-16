@@ -139,6 +139,9 @@ pub(crate) struct Server {
     pub(crate) watch_timer: *mut crate::wl::Source,
     /// The thread that decodes wallpapers, and which request is the newest.
     pub(crate) wallpaper: crate::wallpaper::Loader,
+    /// How monitors sit now: the config's `monitor_layout` until switched
+    /// (`monitors::switch`), and again when a reload changes the setting.
+    pub(crate) monitor_layout: crate::config::MonitorLayout,
     pub(crate) keyboard_visible: bool,
     /// Active pointer grab (Mod+drag on a floating window): what it does,
     /// which window, and the cursor position + window rect when it started —
@@ -432,6 +435,8 @@ pub(crate) struct LayerSurface {
 pub(crate) struct LockSurface {
     pub(crate) server: *mut Server,
     pub(crate) lock_surface: *mut wlr::wlr_session_lock_surface_v1,
+    /// Its scene tree, placed at its output's position (and moved with it).
+    pub(crate) scene_tree: *mut wlr::wlr_scene_tree,
     pub(crate) map_listener: *mut crate::wl::Listener,
     pub(crate) destroy_listener: *mut crate::wl::Listener,
 }

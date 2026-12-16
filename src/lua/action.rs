@@ -10,7 +10,7 @@
 use luna::{Callback, CallbackReturn, Context, Error, IntoValue, Table, UserData, Value};
 
 use crate::config::names::{action_names, direction, workspace_number, PLAIN_ACTIONS};
-use crate::config::{Action, Direction};
+use crate::config::{Action, Direction, MonitorLayout};
 
 /// Wrap an `Action` as a Lua value.
 pub(crate) fn wrap<'gc>(ctx: Context<'gc>, action: Action) -> Value<'gc> {
@@ -54,6 +54,37 @@ pub(crate) fn build<'gc>(ctx: Context<'gc>) -> Result<Table<'gc>, Error<'gc>> {
             let name: luna::String = stack.consume(ctx)?;
             let name = String::from_utf8_lossy(name.as_bytes()).into_owned();
             stack.replace(ctx, wrap(ctx, Action::Scratchpad(name)));
+            Ok(CallbackReturn::Return)
+        }),
+    );
+
+    // `oxin.action.monitor_layout("toggle")`: side by side, stacked, or
+    // whichever it isn't now.
+    action.set_field(
+        ctx,
+        "monitor_layout",
+        Callback::from_fn(&ctx, |ctx, _, mut stack| {
+            let word: luna::String = stack.consume(ctx)?;
+            let word = String::from_utf8_lossy(word.as_bytes()).into_owned();
+            let layout = match word.as_str() {
+                "toggle" => None,
+                other => match MonitorLayout::from_name(other) {
+                    Some(layout) => Some(layout),
+                    None => {
+                        return Err(Error::from_value(
+                            ctx.intern(
+                                format!(
+                                    "oxin.action.monitor_layout: expected \"right\", \"above\" \
+                                     or \"toggle\", got {word:?}"
+                                )
+                                .as_bytes(),
+                            )
+                            .into_value(ctx),
+                        ))
+                    }
+                },
+            };
+            stack.replace(ctx, wrap(ctx, Action::MonitorLayout(layout)));
             Ok(CallbackReturn::Return)
         }),
     );

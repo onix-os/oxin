@@ -59,7 +59,10 @@ unsafe fn set_transform(output: *mut wlr::wlr_output, transform: u32) {
 }
 
 /// The output's box in layout coordinates: x, y, width, height.
-unsafe fn layout_box(server: &Server, output: *mut wlr::wlr_output) -> (i32, i32, i32, i32) {
+pub(crate) unsafe fn layout_box(
+    server: &Server,
+    output: *mut wlr::wlr_output,
+) -> (i32, i32, i32, i32) {
     let mut b = MaybeUninit::<wlr::wlr_box>::zeroed();
     wlr::wlr_output_layout_get_box(server.output_layout, output, b.as_mut_ptr());
     let b = b.assume_init();
@@ -74,9 +77,8 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
     // Give the output our renderer + allocator so it can produce buffers.
     wlr::wlr_output_init_render(output, server.allocator, server.renderer);
 
-    // A `monitor = NAME, XxY[, SCALE]` config entry for this connector name
-    // (e.g. "HDMI-A-1") gives it an explicit position/scale; otherwise it
-    // keeps the default auto-placement/scale below.
+    // An `oxin.monitors` entry for this connector name (e.g. "HDMI-A-1")
+    // gives it a scale; where it goes is `monitors::arrange`'s, below.
     let name = output_name(output);
     let monitor_cfg = server
         .config
@@ -88,14 +90,11 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
 
     enable(output, scale);
 
-    // Place the output in the layout — explicit position if configured,
-    // else auto (to the right of existing ones) — and tie that layout slot
-    // to a scene output so the scene knows where this output sits and what
-    // to repaint.
-    let layout_output = match &monitor_cfg {
-        Some(m) => wlr::wlr_output_layout_add(server.output_layout, output, m.x, m.y),
-        None => wlr::wlr_output_layout_add_auto(server.output_layout, output),
-    };
+    // Into the layout for now to the right of the others, and tie that
+    // layout slot to a scene output so the scene knows where this output
+    // sits and what to repaint. `monitors::arrange` moves it to its place
+    // once it is in the list.
+    let layout_output = wlr::wlr_output_layout_add_auto(server.output_layout, output);
     let scene_output = wlr::wlr_scene_output_create(server.scene, output);
     wlr::wlr_scene_output_layout_add_output(server.scene_layout, layout_output, scene_output);
 
@@ -202,6 +201,7 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
         }
     }
     arrange_layers(server, idx);
+    crate::monitors::arrange(server);
     // The background colour shows until the picture for this output is
     // ready; the others are made again too, and look the same.
     wallpaper::request(server);
@@ -219,9 +219,14 @@ pub(crate) unsafe extern "C" fn handle_new_output(userdata: *mut c_void, data: *
     // forces a full repaint for the first few frames, so idle windows reappear.
     wlr::wlr_output_schedule_frame(output);
 
+    let o = &server.outputs[idx];
     eprintln!(
-        "0xin: output {name} online @ {x},{y} {w}x{h} — workspace {}",
-        server.outputs[idx].workspace + 1
+        "0xin: output {name} online @ {},{} {}x{} — workspace {}",
+        o.x,
+        o.y,
+        o.w,
+        o.h,
+        o.workspace + 1
     );
     crate::events::emit(server, "monitoradded", &name);
 }
@@ -276,6 +281,8 @@ unsafe extern "C" fn handle_output_destroy(userdata: *mut c_void, data: *mut c_v
     let name = std::mem::take(&mut server.outputs[pos].name);
     server.outputs.remove(pos);
     drop(Box::from_raw(frame_ctx));
+    // The ones after it in the chain close up.
+    crate::monitors::arrange(server);
     refresh(server);
     if server.outputs.is_empty() {
         if !server.locked {
@@ -526,33 +533,12 @@ pub(crate) unsafe fn rotate(server: &mut Server, name: &str, transform: u32) -> 
 
     let wlr_output = server.outputs[idx].wlr_output;
     set_transform(wlr_output, transform);
+    server.outputs[idx].transform = transform;
 
-    // wlroots recomputes the layout box from the output's new effective
-    // (transform-swapped, for 90/270) size once the commit above lands.
-    let (x, y, w, h) = layout_box(server, wlr_output);
-
-    {
-        let o = &mut server.outputs[idx];
-        o.x = x;
-        o.y = y;
-        o.w = w;
-        o.h = h;
-        o.transform = transform;
-        scene::set_rect_size(o.background, w, h);
-        scene::set_rect_position(o.background, x, y);
-        scene::set_rect_size(o.dim, w, h);
-        scene::set_rect_position(o.dim, x, y);
-        if !o.gesture_handle.is_null() {
-            let (hx, hy) = gesture_handle_position(x, y, w, h);
-            scene::set_rect_position(o.gesture_handle, hx, hy);
-        }
-    }
-
-    // Re-derive exclusive-zone usable area against the new box.
-    arrange_layers(server, idx);
-
-    // The wallpaper at the new size; the old one stays until it is ready.
-    wallpaper::request(server);
+    // wlroots has the output's new size (width and height swap at 90 and
+    // 270): every output takes its place again, this one at that size, with
+    // its background, bars and a wallpaper made for it.
+    crate::monitors::arrange(server);
 
     // Re-tile every window into the new box.
     refresh(server);
@@ -561,39 +547,58 @@ pub(crate) unsafe fn rotate(server: &mut Server, name: &str, transform: u32) -> 
     o.repaint_frames = REPAINT_FRAMES;
     wlr::wlr_output_schedule_frame(o.wlr_output);
 
+    let (w, h) = (o.w, o.h);
     eprintln!("0xin: output {name} rotated (transform {transform}) — now {w}x{h}");
     Ok(())
 }
 
-/// Minimal transform-only update for use while the session is locked: the
-/// lock's opaque fallback already covers the whole output, so none of
-/// `rotate`'s wallpaper-reload/re-tile/repaint-forcing work is visible or
-/// needed — this only updates the output's transform/box and (if present)
-/// the lock fallback rect's size/position, so a lock surface created
-/// afterward is sized correctly. No synchronous wallpaper decode, no
-/// re-tile, so no risk of stalling the lock handshake.
-pub(crate) unsafe fn set_transform_for_lock(server: &mut Server, idx: usize, transform: u32) {
-    if server.outputs[idx].transform == transform {
-        return;
+/// Bring output `idx`'s box, and what 0xin draws at it, in line with the
+/// layout after the output moved or changed size: background, dim,
+/// wallpaper (the old picture, stretched until one is made at a new size),
+/// keyboard handle, lock cover, and the usable area the bars leave. The old
+/// box, if it changed.
+pub(crate) unsafe fn sync_box(server: &mut Server, idx: usize) -> Option<(i32, i32, i32, i32)> {
+    let o = &server.outputs[idx];
+    let old = (o.x, o.y, o.w, o.h);
+    let (x, y, w, h) = layout_box(server, o.wlr_output);
+    if (x, y, w, h) == old {
+        return None;
     }
-
-    let wlr_output = server.outputs[idx].wlr_output;
-    set_transform(wlr_output, transform);
-
-    let (x, y, w, h) = layout_box(server, wlr_output);
-
     let o = &mut server.outputs[idx];
-    o.x = x;
-    o.y = y;
-    o.w = w;
-    o.h = h;
-    o.transform = transform;
-    if !o.lock_fallback.is_null() {
-        scene::set_rect_size(o.lock_fallback, w, h);
-        scene::set_rect_position(o.lock_fallback, x, y);
+    (o.x, o.y, o.w, o.h) = (x, y, w, h);
+    for rect in [o.background, o.dim, o.lock_fallback] {
+        if !rect.is_null() {
+            scene::set_rect_size(rect, w, h);
+            scene::set_rect_position(rect, x, y);
+        }
     }
-    scene::set_rect_size(o.dim, w, h);
-    scene::set_rect_position(o.dim, x, y);
+    if !o.wallpaper.is_null() {
+        scene::place_image(o.wallpaper, x, y, w, h);
+    }
+    if !o.gesture_handle.is_null() {
+        let (hx, hy) = gesture_handle_position(x, y, w, h);
+        scene::set_rect_position(o.gesture_handle, hx, hy);
+    }
+    o.repaint_frames = REPAINT_FRAMES;
+    wlr::wlr_output_schedule_frame(o.wlr_output);
+    arrange_layers(server, idx);
+    Some(old)
+}
+
+/// Transform only, for the session lock: the caller then puts the outputs
+/// in their places (`monitors::arrange`, which sizes the lock cover too), so
+/// a lock surface made afterward fits. True if it changed.
+pub(crate) unsafe fn set_transform_for_lock(
+    server: &mut Server,
+    idx: usize,
+    transform: u32,
+) -> bool {
+    if server.outputs[idx].transform == transform {
+        return false;
+    }
+    set_transform(server.outputs[idx].wlr_output, transform);
+    server.outputs[idx].transform = transform;
+    true
 }
 
 /// Add a headless output (`0xinctl headless-output add`): a monitor to test

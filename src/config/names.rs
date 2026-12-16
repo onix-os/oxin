@@ -9,7 +9,7 @@
 //! dispatch` both speak: `workspace 3` from a shell is
 //! `oxin.action.workspace(3)` in a config.
 
-use super::types::{Action, Direction, MOD_ALT, MOD_CTRL, MOD_LOGO, MOD_SHIFT};
+use super::types::{Action, Direction, MonitorLayout, MOD_ALT, MOD_CTRL, MOD_LOGO, MOD_SHIFT};
 use std::ffi::CString;
 
 /// Built-in actions that take no argument, by name.
@@ -51,6 +51,7 @@ pub(crate) const ACTIONS_WITH_ARG: &[&str] = &[
     "resize",
     "workspace",
     "move_to_workspace",
+    "monitor_layout",
 ];
 
 /// Every action's name, for an error that has to say what exists.
@@ -141,6 +142,15 @@ pub(crate) fn parse_action(text: &str) -> Result<Action, String> {
                 _ => Action::ResizeWindow(dir),
             })
         }
+        "monitor_layout" => match words[..] {
+            ["toggle"] => Ok(Action::MonitorLayout(None)),
+            [layout] => MonitorLayout::from_name(layout)
+                .map(|l| Action::MonitorLayout(Some(l)))
+                .ok_or_else(|| format!("{name}: expected right, above or toggle, got {rest:?}")),
+            _ => Err(format!(
+                "{name}: expected right, above or toggle, got {rest:?}"
+            )),
+        },
         "workspace" => match words[..] {
             [n] => Ok(Action::Workspace(workspace_word(name, n)?)),
             _ => Err(format!(
@@ -277,6 +287,16 @@ mod tests {
             parse_action("scratchpad term"),
             Ok(Action::Scratchpad("term".into()))
         );
+        assert_eq!(
+            parse_action("monitor_layout above"),
+            Ok(Action::MonitorLayout(Some(MonitorLayout::Above)))
+        );
+        assert_eq!(
+            parse_action("monitor_layout toggle"),
+            Ok(Action::MonitorLayout(None))
+        );
+        assert!(parse_action("monitor_layout").is_err());
+        assert!(parse_action("monitor_layout left").is_err());
     }
 
     #[test]

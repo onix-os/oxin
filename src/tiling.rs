@@ -516,6 +516,7 @@ pub(crate) mod tests {
             watch_fd: None,
             watch_timer: ptr::null_mut(),
             wallpaper: Default::default(),
+            monitor_layout: Default::default(),
             keyboard_visible: false,
             grab: GrabMode::None,
             grab_tl: ptr::null_mut(),

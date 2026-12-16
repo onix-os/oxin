@@ -19,7 +19,7 @@
 use luna::{Callback, CallbackReturn, Context, Error, Execution, IntoValue, Table, Value};
 
 use crate::config::names::{mod_name, parse_mods};
-use crate::config::{AnimStyle, Animations, Config, Direction, TileDrag, MOD_LOGO};
+use crate::config::{AnimStyle, Animations, Config, Direction, MonitorLayout, TileDrag, MOD_LOGO};
 
 use super::host::with_setting_target;
 
@@ -29,6 +29,7 @@ const SETTINGS: &[&str] = &[
     "modifier",
     "gap",
     "first_split",
+    "monitor_layout",
     "background",
     "wallpaper",
     "window_opacity",
@@ -131,6 +132,11 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
             "horizontal"
         }
         .into_value(ctx),
+    )?;
+    oxin.set_raw(
+        &ctx,
+        "monitor_layout".into_value(ctx),
+        cfg.monitor_layout.name().into_value(ctx),
     )?;
     let bg = Table::new(&ctx);
     bg.set(ctx, 1, f64::from(cfg.background.0))?;
@@ -284,6 +290,12 @@ fn apply<'gc>(
                     ))
                 }
             };
+        }
+        "monitor_layout" => {
+            let s = want_string(name, value)?;
+            cfg.monitor_layout = MonitorLayout::from_name(&s).ok_or_else(|| {
+                format!("oxin.monitor_layout: expected \"right\" or \"above\", got {s:?}")
+            })?;
         }
         "background" => {
             let rgb = want_number_triple(ctx, name, value)?;

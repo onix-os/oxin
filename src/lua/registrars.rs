@@ -198,16 +198,18 @@ fn assign<'gc>(
         Kind::Monitors => match value {
             Value::Nil => staged.config.monitors.retain(|m| m.name != name),
             Value::Table(t) => {
-                let x = t.get_value(ctx, "x").to_integer().unwrap_or(0);
-                let y = t.get_value(ctx, "y").to_integer().unwrap_or(0);
+                // Without x and y, `oxin.monitor_layout` places it.
+                let x = t.get_value(ctx, "x").to_integer();
+                let y = t.get_value(ctx, "y").to_integer();
+                let position = (x.is_some() || y.is_some())
+                    .then(|| (x.unwrap_or(0) as i32, y.unwrap_or(0) as i32));
                 let scale = t.get_value(ctx, "scale").to_number().unwrap_or(1.0);
                 if scale <= 0.0 {
                     return Err("oxin.monitors: scale must be greater than 0".into());
                 }
                 let entry = MonitorConfig {
                     name: name.to_owned(),
-                    x: x as i32,
-                    y: y as i32,
+                    position,
                     scale: scale as f32,
                 };
                 match staged.config.monitors.iter_mut().find(|m| m.name == name) {

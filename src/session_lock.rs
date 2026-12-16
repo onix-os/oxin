@@ -40,17 +40,28 @@ unsafe fn cover_all_outputs(server: &mut Server) {
 
 /// Force every output to its normal (unrotated) transform while locked — the
 /// lock surface should always render right-side-up regardless of whatever
-/// the phone's auto-rotate watcher last set. Uses the minimal
-/// `output::set_transform_for_lock` (not the full `output::rotate`): while
-/// locked the desktop is fully hidden behind the opaque fallback, so there's
-/// no need to reload the wallpaper, resize the background, or re-tile
-/// anything — none of that is visible. Idempotent, so this is free when
-/// nothing needs to change (e.g. on desktop profiles, which never rotate at
-/// all). Called before `cover_all_outputs` so the fallback rect it creates
-/// is already sized against the correctly-rotated box.
+/// the phone's auto-rotate watcher last set. Free when nothing needs to
+/// change (desktop profiles never rotate at all). Called before
+/// `cover_all_outputs` so the fallback rect it creates is already sized
+/// against the correctly-rotated box.
 unsafe fn force_portrait(server: &mut Server) {
+    let mut turned = false;
     for idx in 0..server.outputs.len() {
-        crate::output::set_transform_for_lock(server, idx, 0);
+        turned |= crate::output::set_transform_for_lock(server, idx, 0);
+    }
+    if turned && crate::monitors::arrange(server) {
+        crate::tiling::refresh(server);
+    }
+}
+
+/// Every lock surface at its output's place, after outputs moved
+/// (`monitors::arrange`).
+pub(crate) unsafe fn place_surfaces(server: &Server) {
+    for &s in &server.lock_surfaces {
+        let output = (*(*s).lock_surface).output;
+        if let Some(o) = server.outputs.iter().find(|o| o.wlr_output == output) {
+            scene::set_tree_position((*s).scene_tree, o.x, o.y);
+        }
     }
 }
 
@@ -118,6 +129,7 @@ unsafe extern "C" fn handle_new_surface(userdata: *mut c_void, data: *mut c_void
     let tracked = Box::into_raw(Box::new(LockSurface {
         server: userdata as *mut Server,
         lock_surface,
+        scene_tree,
         map_listener: ptr::null_mut(),
         destroy_listener: ptr::null_mut(),
     }));

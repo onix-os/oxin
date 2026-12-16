@@ -34,6 +34,7 @@ mod later;
 mod layer_shell;
 mod layout;
 mod lua;
+mod monitors;
 mod output;
 mod output_power;
 mod rain;
@@ -225,6 +226,7 @@ fn main() {
 
         // `server` lives for the whole of main(), which blocks in wl_display_run
         // below, so the pointer listeners get as userdata stays valid.
+        let monitor_layout = config.monitor_layout;
         let mut server = Server {
             display,
             session,
@@ -277,6 +279,7 @@ fn main() {
             watch_fd: None,
             watch_timer: std::ptr::null_mut(),
             wallpaper: Default::default(),
+            monitor_layout,
             keyboard_visible: false,
             grab: GrabMode::None,
             grab_tl: std::ptr::null_mut(),

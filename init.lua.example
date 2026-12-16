@@ -81,11 +81,24 @@ oxin.virtual_keyboard_binds = false
 -- ---------------------------------------------------------------------------
 -- Monitors
 -- ---------------------------------------------------------------------------
--- Keyed by connector name (`wlr-randr` will tell you). A monitor with no entry
--- is placed automatically, so this is opt-in.
+-- The others sit to the right of the main monitor (the laptop's own panel, else
+-- the first one), or above it: bottom-left corner on its top-left, for a
+-- screen on a stand behind the laptop.
+--
+-- oxin.monitor_layout = "above"     -- default "right"
+--
+-- Switch between the two at runtime (no key by default; or from a shell,
+-- `0xinctl dispatch monitor_layout toggle`):
+--
+-- oxin.keys["MOD+ALT+m"] = oxin.action.monitor_layout("toggle")  -- or "right", "above"
+--
+-- A position and scale of their own for named monitors, by connector name
+-- (0xin logs "output <name> online"). Leave out x and y to set only the scale
+-- and let the layout place it.
 --
 -- oxin.monitors["DP-1"]  = { x = 0,    y = 0, scale = 1.0 }
 -- oxin.monitors["HDMI-A-1"] = { x = 1920, y = 0, scale = 1.0 }
+-- oxin.monitors["eDP-1"] = { scale = 1.25 }
 
 -- ---------------------------------------------------------------------------
 -- Scratchpads

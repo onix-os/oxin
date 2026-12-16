@@ -74,6 +74,9 @@ pub enum Action {
     /// pointer going along (Hyprland's `focusmonitor +1` / `-1`).
     FocusMonitorNext,
     FocusMonitorPrevious,
+    /// Put the monitors side by side or stacked (`oxin.monitor_layout`)
+    /// until the next change; `None` switches to the other one.
+    MonitorLayout(Option<MonitorLayout>),
     /// Show or hide the focused output's special workspace: its own windows
     /// over everything the output shows, which is dimmed behind them.
     ToggleSpecial,
@@ -178,15 +181,54 @@ pub struct GestureBind {
     pub action: Action,
 }
 
-/// An explicit position + scale for one named output (connector name, e.g.
-/// `HDMI-A-1`). An output with no matching entry keeps the default
-/// `wlr_output_layout_add_auto` placement — this is opt-in per monitor.
+/// A position and scale for one named output (connector name, e.g.
+/// `HDMI-A-1`). One with no position, or no entry at all, is placed by
+/// `oxin.monitor_layout`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MonitorConfig {
     pub name: String,
-    pub x: i32,
-    pub y: i32,
+    /// Where it sits in the layout, when the entry says (`x`, `y`; either
+    /// one left out is 0).
+    pub position: Option<(i32, i32)>,
     pub scale: f32,
+}
+
+/// How monitors without a position of their own sit next to each other
+/// (`oxin.monitor_layout`): in a chain from the main one, the built-in
+/// panel if there is one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MonitorLayout {
+    /// Each to the right of the one before, tops in line.
+    #[default]
+    Right,
+    /// Each above the one before, its bottom-left corner on that one's
+    /// top-left: a screen on a stand behind a laptop.
+    Above,
+}
+
+impl MonitorLayout {
+    pub fn name(self) -> &'static str {
+        match self {
+            MonitorLayout::Right => "right",
+            MonitorLayout::Above => "above",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "right" => Some(MonitorLayout::Right),
+            "above" => Some(MonitorLayout::Above),
+            _ => None,
+        }
+    }
+
+    /// The other one.
+    pub fn toggled(self) -> Self {
+        match self {
+            MonitorLayout::Right => MonitorLayout::Above,
+            MonitorLayout::Above => MonitorLayout::Right,
+        }
+    }
 }
 
 /// Where a scratchpad appears when shown.
@@ -372,9 +414,11 @@ pub struct Config {
     pub border_color_unfocused: (f32, f32, f32),
     pub binds: Vec<Bind>,
     pub hold_binds: Vec<HoldBind>,
-    /// Per-output explicit position/scale (`monitor =` lines); empty means
-    /// every output uses auto-placement.
+    /// Per-output position and scale (`oxin.monitors`); an output without a
+    /// position is placed by `monitor_layout`.
     pub monitors: Vec<MonitorConfig>,
+    /// How outputs without a position sit next to each other.
+    pub monitor_layout: MonitorLayout,
     /// Default floating window size (`float_size = W x H`), as percentages
     /// of the output's usable area. Applies to the manual float toggle and
     /// to `float =` rule windows; dialogs and fixed-size windows keep their
@@ -441,6 +485,7 @@ impl Default for Config {
             binds: Vec::new(),
             hold_binds: Vec::new(),
             monitors: Vec::new(),
+            monitor_layout: MonitorLayout::Right,
             float_size: (60, 60),
             scratchpads: Vec::new(),
             gestures: Vec::new(),

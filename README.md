@@ -24,8 +24,9 @@ automatically to fill the screen instead of floating and overlapping.
   monitor, and switching to one on another monitor moves focus there. A monitor
   plugged in gets a fresh workspace; one unplugged hands its workspaces to the
   others and gets them back when it returns. New windows open on the monitor your
-  cursor is on. Position/scale per named output are configurable
-  (`oxin.monitors["DP-1"] = {…}`), otherwise auto-placed.
+  cursor is on. Monitors sit side by side or stacked above the laptop
+  (`oxin.monitor_layout`), switchable at runtime; position and scale per named
+  output are configurable too (`oxin.monitors["DP-1"] = {…}`).
 - **Keyboard-driven**, configured and scripted in **Lua** (`~/.config/0xin/init.lua`)
   through an embedded pure-Rust interpreter: settings are assigned, keybindings and
   behaviour are registered, and a binding can be a Lua function. A broken config is
@@ -279,8 +280,11 @@ oxin.animations = { layout = 200, open = 360, close = 380, workspace = 250,  -- 
                     style = "rain" }  -- how windows open and close: rain | fade
 oxin.rain_colors = { { 0.35, 0.65, 1.0 } }  -- the rain's colours, one per column; unset: the focused border's
 
--- Explicit position for a named output (connector name, as logged:
--- "output <name> online..."). Unlisted outputs keep auto-placement.
+-- Monitors without a position of their own: "right" of the main one (the
+-- laptop's panel, else the first), or "above" it, bottom-left on top-left.
+oxin.monitor_layout = "right"
+-- Position and scale for a named output (connector name, as logged:
+-- "output <name> online..."). Leave out x and y to keep only the scale.
 oxin.monitors["HDMI-A-1"] = { x = 0, y = -1080, scale = 1.0 }
 
 oxin.keys["MOD+Return"]  = oxin.action.spawn("kitty")
@@ -473,6 +477,38 @@ wayvnc --output=HEADLESS-1 0.0.0.0 5900
 It is placed like any monitor (`oxin.monitors["HEADLESS-1"] = { … }` to pin it), so
 the pointer can wander onto it from your screen.
 
+### Monitor layout
+
+0xin places every monitor itself. One that `oxin.monitors` gives an `x` and `y`
+sits there. The rest chain from the main one, which is the laptop's own panel
+(`eDP-*`, `LVDS-*`, `DSI-*`), or else the first connected:
+
+- `oxin.monitor_layout = "right"` (the default): each one to the right of the one
+  before, tops in line.
+- `oxin.monitor_layout = "above"`: each one above the one before, its bottom-left
+  corner on that one's top-left. That suits a screen on a stand behind a laptop:
+  the pointer leaves the laptop at the top and arrives at the bottom of the screen.
+
+Without any position from the config, the layout's top-left corner is 0,0, so
+stacking a monitor above the laptop moves the laptop down by that monitor's height.
+Unplugging one closes the gap it leaves.
+
+Switch at runtime, with no key bound by default:
+
+```lua
+oxin.keys["MOD+ALT+m"] = oxin.action.monitor_layout("toggle")  -- or "right", "above"
+```
+
+```sh
+0xinctl dispatch monitor_layout toggle
+```
+
+Each monitor takes its windows along, floats keeping their place on it, and the
+pointer stays on the monitor it was on. The event stream sends
+`monitorlayout>>right` or `monitorlayout>>above`. A switch lasts until the next
+switch, or until a reload changes `oxin.monitor_layout` itself; a reload that
+leaves the setting alone (a theme script's, say) keeps the monitors where they are.
+
 ### Gestures
 
 Touchscreen and touchpad triggers are separate families, because the devices do not
@@ -509,8 +545,8 @@ directory, reloads the config into the running session: change `oxin.gap`, save,
 the windows re-tile. `0xinctl reload` and `oxin.action.reload` do the same on demand.
 A save that fails to load is reported (and kept for `0xinctl config-error`), and the
 session keeps the config it was already running, so a typo mid-edit costs nothing.
-`on.startup` handlers are not run again, and `oxin.monitors` applies when a monitor
-next connects.
+`on.startup` handlers are not run again. New monitor positions and a changed
+`monitor_layout` apply at once; a new scale applies when that monitor next connects.
 
 ### Plugins
 
@@ -696,8 +732,8 @@ pointer to the middle of the window a focus key picks (`focus`, `focus_next`,
 `cursor:no_warps`. The warp itself never moves focus, not even onto a float
 covering the middle of a tile. `focus_monitor_next` and `focus_monitor_prev`
 (`Mod + Alt + Down/Up`) go from monitor to monitor in layout order, left to
-right, wrapping round: the monitor's focused window gets focus, and the pointer
-goes to it, or to the monitor's middle when it shows none.
+right and then top to bottom, wrapping round: the monitor's focused window gets
+focus, and the pointer goes to it, or to the monitor's middle when it shows none.
 
 `Mod + left-drag` on a tiled window picks it out of its place. Drop it near an
 edge of another window and that window splits, the dragged one taking that side:
@@ -737,6 +773,7 @@ reappear correctly.
 | `src/main.rs`             | Compositor orchestrator + all policy (layout, workspaces, input, keybindings) |
 | `src/config/`             | Config vocabulary, built-in keymap, key/modifier name resolution |
 | `src/lua/`                | Embedded Lua: VM, the `oxin` module, registrars, events, plugins |
+| `src/monitors.rs`         | Where monitors sit: right of or above the main one         |
 | `src/wallpaper.rs`        | PNG/JPEG wallpapers, decoded and scaled on a worker thread |
 | `src/control.rs`          | Local runtime-control socket                               |
 | `src/reload.rs`, `src/config_watch.rs` | Live config reload, and the inotify watcher that triggers it on save |

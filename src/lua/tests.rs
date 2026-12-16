@@ -1263,21 +1263,78 @@ mod registrars {
         let cfg = load(
             r#"
                 oxin.monitors["DP-1"]  = { x = 0, y = 0, scale = 1.0 }
-                oxin.monitors["DP-2"]  = { x = 1920, y = 0 }
+                oxin.monitors["DP-2"]  = { x = 1920 }
                 oxin.monitors["DP-1"]  = { x = 0, y = -1080, scale = 2.0 }
+                oxin.monitors["eDP-1"] = { scale = 1.5 }
             "#,
         )
         .unwrap();
         assert_eq!(
             cfg.monitors.len(),
-            2,
+            3,
             "the repeat must replace, not duplicate"
         );
-        let dp1 = cfg.monitors.iter().find(|m| m.name == "DP-1").unwrap();
-        assert_eq!((dp1.x, dp1.y, dp1.scale), (0, -1080, 2.0));
+        let get = |name: &str| cfg.monitors.iter().find(|m| m.name == name).unwrap();
+        let dp1 = get("DP-1");
+        assert_eq!((dp1.position, dp1.scale), (Some((0, -1080)), 2.0));
         // Omitted members take sensible defaults rather than failing.
-        let dp2 = cfg.monitors.iter().find(|m| m.name == "DP-2").unwrap();
-        assert_eq!((dp2.x, dp2.y, dp2.scale), (1920, 0, 1.0));
+        let dp2 = get("DP-2");
+        assert_eq!((dp2.position, dp2.scale), (Some((1920, 0)), 1.0));
+        // Without x and y, oxin.monitor_layout places it.
+        assert_eq!(get("eDP-1").position, None);
+    }
+
+    #[test]
+    fn monitors_sit_to_the_right_unless_told_to_stack() {
+        use crate::config::MonitorLayout;
+        let cfg = load("").expect("loads");
+        assert_eq!(cfg.monitor_layout, MonitorLayout::Right);
+        let cfg = load(
+            r#"
+                assert(oxin.monitor_layout == "right")
+                oxin.monitor_layout = "above"
+                assert(oxin.monitor_layout == "above")
+            "#,
+        )
+        .expect("loads");
+        assert_eq!(cfg.monitor_layout, MonitorLayout::Above);
+        let err = load(r#"oxin.monitor_layout = "abve""#).expect_err("a typo");
+        assert!(err.contains(r#""right" or "above""#), "{err}");
+    }
+
+    #[test]
+    fn the_monitor_layout_is_switched_by_an_action() {
+        use crate::config::MonitorLayout;
+        let cfg = load(
+            r#"
+                oxin.keys["MOD+ALT+m"] = oxin.action.monitor_layout("toggle")
+                oxin.keys["MOD+ALT+r"] = oxin.action.monitor_layout("right")
+                oxin.keys["MOD+ALT+a"] = oxin.action.monitor_layout("above")
+            "#,
+        )
+        .expect("loads");
+        let mods = cfg.modifier | MOD_ALT;
+        assert_eq!(
+            bind_for(&cfg, mods, "m"),
+            Some(&Action::MonitorLayout(None))
+        );
+        assert_eq!(
+            bind_for(&cfg, mods, "r"),
+            Some(&Action::MonitorLayout(Some(MonitorLayout::Right)))
+        );
+        assert_eq!(
+            bind_for(&cfg, mods, "a"),
+            Some(&Action::MonitorLayout(Some(MonitorLayout::Above)))
+        );
+        let err = load(r#"oxin.keys["MOD+m"] = oxin.action.monitor_layout("left")"#)
+            .expect_err("no such layout");
+        assert!(err.contains("toggle"), "{err}");
+        // No key of its own until a config gives it one.
+        let cfg = load("").unwrap();
+        assert!(!cfg
+            .binds
+            .iter()
+            .any(|b| matches!(b.action, Action::MonitorLayout(_))));
     }
 
     #[test]

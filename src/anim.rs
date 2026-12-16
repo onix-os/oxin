@@ -856,6 +856,12 @@ unsafe fn stop(server: &Server, tl: *mut Toplevel) {
     }
 }
 
+/// `tl`'s output moved: the next time it is placed it is just there, not
+/// gliding over from where the output was.
+pub(crate) unsafe fn jump(tl: *mut Toplevel) {
+    (*tl).anim.placed = false;
+}
+
 /// `tl` is hidden, or about to be shown from a rebuilt scene tree: the
 /// next time it is placed it appears there.
 pub(crate) unsafe fn forget(tl: *mut Toplevel) {

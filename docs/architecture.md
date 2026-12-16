@@ -106,6 +106,7 @@ input, gestures included.
 | `src/lua/`               | The embedded Lua layer: VM, `oxin` module, registrars, events, plugins |
 | `src/layout.rs`          | The split tree (`Node`) and its pure operations — insert/remove/resize |
 | `src/tiling.rs`          | Tiling orchestration: syncs the tree to live state, directional focus/move, layer arrangement |
+| `src/monitors.rs`        | Where monitors sit (`monitor_layout`: right or above), and moving what is on one along with it |
 | `src/output.rs`, `input.rs`, `toplevel.rs`, `layer_shell.rs`, `keybindings.rs`, … | Per-concern policy modules, and one per protocol (`session_lock.rs`, `text_input.rs`, `decoration.rs`, …) |
 | `src/seat.rs`, `cursor.rs`, `touchpad.rs`, `touch.rs`, `dnd.rs` | Keyboards, pointer, touchpad and touchscreen input, gestures and drag-and-drop included |
 | `src/wl.rs`              | Listening to wlroots signals; event-loop fd and timer sources       |
