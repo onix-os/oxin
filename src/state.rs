@@ -212,6 +212,11 @@ pub(crate) struct Workspace {
     /// Its output's special workspace (`workspaces::special_of`), shown
     /// over the rest when opened, rather than an ordinary numbered one.
     pub(crate) special: bool,
+    /// The window (root surface) the pointer was over when this workspace
+    /// last gave its place to another (`workspaces::leave`), null over none;
+    /// None until it first has. Only ever compared, never followed: the
+    /// window may be gone since.
+    pub(crate) hovered: Option<*mut crate::wlr::wlr_surface>,
 }
 
 impl Workspace {
@@ -225,6 +230,7 @@ impl Workspace {
             first_split_vertical,
             solo: None,
             special: false,
+            hovered: None,
         }
     }
 }

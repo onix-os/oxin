@@ -730,7 +730,11 @@ and hover never takes focus from a lock screen or a focused layer surface such
 as a launcher. Off by default: click to focus. With it on, when the focused
 window goes away (closed, a scratchpad hidden, sent to another workspace),
 focus falls to the window the pointer rests on, as in Hyprland, rather than to
-the next one in the workspace's list.
+the next one in the workspace's list. When a workspace comes back (a switch,
+or the special workspace opening or closing), a window you moved the pointer
+onto while it was away gets focus the moment the mouse moves; one the pointer
+was already on when you left doesn't, so a window you picked with the keyboard
+keeps focus, as does one a key picks after the switch.
 
 The other way round, `cursor_follows_focus = true` (the default) takes the
 pointer to the middle of the window a focus key picks (`focus`, `focus_next`,

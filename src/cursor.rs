@@ -35,6 +35,10 @@ pub(crate) struct Pointer {
     /// `oxin.focus_follows_mouse`: entering a window focuses it, as a click
     /// would (see `maybe_hover_focus`).
     focus_follows_mouse: bool,
+    /// The screen changed under the pointer (`screen_changed`): where
+    /// keyboard focus went (null: nowhere), and the window the pointer was
+    /// over when what now shows was last left (null: none).
+    screen_changed: Option<(*mut wlr::wlr_surface, *mut wlr::wlr_surface)>,
     /// The theme and size `cursor_mgr` loaded (`set_theme`).
     theme: (String, u32),
     /// The implicit grab: from a button press on a surface until the last
@@ -99,6 +103,7 @@ pub(crate) unsafe fn setup(
         output_layout: layout,
         event_loop,
         focus_follows_mouse: false,
+        screen_changed: None,
         theme: (String::new(), 0),
         press_held: false,
         press_origin: (0.0, 0.0),
@@ -235,6 +240,42 @@ pub(crate) unsafe fn warp(cursor: *mut wlr::wlr_cursor, x: f64, y: f64) {
     process_motion(pointer(cursor), now_msec(), false);
 }
 
+/// A workspace shows again under the pointer (a switch, the special
+/// workspace opening or closing), and keyboard focus has gone where that
+/// gives it; `hovered` is the window the pointer was over when it was last
+/// left. With `focus_follows_mouse`, the first time the hand moves the
+/// pointer after that, it enters the window it is over unless that is
+/// `hovered`: then the hand moved the pointer onto it while something else
+/// was shown, and it gets focus. Over the same window as when the workspace
+/// was left, nothing changes, as for a window moving under a resting
+/// pointer (`rebase`), and the keyboard's choice stands.
+pub(crate) unsafe fn screen_changed(cursor: *mut wlr::wlr_cursor, hovered: *mut wlr::wlr_surface) {
+    let p = pointer(cursor);
+    (*p).screen_changed = Some(((*(*p).seat).keyboard_state.focused_surface, hovered));
+}
+
+/// The screen changed under the pointer, but keyboard focus went to a
+/// window chosen on purpose (one carried to another workspace): the pointer
+/// mustn't take it (`screen_changed`).
+pub(crate) unsafe fn keep_focus(cursor: *mut wlr::wlr_cursor) {
+    (*pointer(cursor)).screen_changed = None;
+}
+
+/// For the first hand movement since the screen changed under the pointer
+/// (`screen_changed`), with keyboard focus still where that left it: the
+/// window the pointer was over when what now shows was last left, to count
+/// an enter from. It uses that up. A key that moved focus since then has
+/// chosen, and that stands. Not while a workspace still slides: what is
+/// under the pointer then isn't where it stays.
+unsafe fn first_since_screen_changed(p: *mut Pointer) -> Option<*mut wlr::wlr_surface> {
+    let (focused, hovered) = (*p).screen_changed?;
+    if !(*p).server.is_null() && Server::with((*p).server, |server| !server.slides.is_empty()) {
+        return None;
+    }
+    (*p).screen_changed = None;
+    ((*(*p).seat).keyboard_state.focused_surface == focused).then_some(hovered)
+}
+
 /// Look again at what is under a resting cursor after the layout changed
 /// (windows opened, closed or moved; a workspace switched): pointer focus
 /// and the cursor image follow, keyboard focus stays. Not while a button is
@@ -332,6 +373,9 @@ pub(crate) unsafe fn focus_surface(p: *mut Pointer, surface: *mut wlr::wlr_surfa
 /// entered. Only an *enter* counts (the hovered root differs from the one
 /// pointer focus was on; wlroots clears that when its surface goes), so
 /// moving inside a window or over a gap never undoes keyboard navigation.
+/// The first movement after the screen changed under the pointer counts
+/// from the window it was over when that workspace was left
+/// (`screen_changed`).
 /// Only windows are focused this way, never bars, popups or an on-screen
 /// keyboard, and hover never takes focus from a lock or layer surface.
 unsafe fn maybe_hover_focus(
@@ -345,10 +389,11 @@ unsafe fn maybe_hover_focus(
         return;
     }
     let root = wlr::wlr_surface_get_root_surface(surface);
-    let prev_root = if prev.is_null() {
-        ptr::null_mut()
-    } else {
-        wlr::wlr_surface_get_root_surface(prev)
+    // `hovered` is a root already, and may be gone: compared, not followed.
+    let prev_root = match first_since_screen_changed(p) {
+        Some(hovered) => hovered,
+        None if prev.is_null() => ptr::null_mut(),
+        None => wlr::wlr_surface_get_root_surface(prev),
     };
     if root == prev_root || wlr::wlr_xdg_toplevel_try_from_wlr_surface(root).is_null() {
         return;

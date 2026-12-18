@@ -127,6 +127,30 @@ unsafe fn set_special_shown(server: &mut Server, out: usize, on: bool) {
     );
 }
 
+/// Workspace `id` is about to give its place to another (or the special
+/// opens over it, or closes): remember which window the pointer is over on
+/// it, for when it shows again (`shown_again`). Before the scene changes.
+unsafe fn leave(server: &mut Server, id: usize) {
+    let hovered = crate::cursor::surface_under(server.cursor).map_or(std::ptr::null_mut(), |s| {
+        crate::wlr::wlr_surface_get_root_surface(s)
+    });
+    if server.workspaces.contains(id) {
+        server.workspaces[id].hovered = Some(hovered);
+    }
+}
+
+/// Workspace `id` shows again, and has given focus: with
+/// `focus_follows_mouse`, a window the hand moved the pointer onto while it
+/// was away gets focus once the pointer next moves (`cursor::screen_changed`).
+/// Not one shown for the first time (a new workspace, the special opening
+/// the first time): no hand has moved anything away from it yet.
+unsafe fn shown_again(server: &mut Server, id: usize) {
+    match server.workspaces.get(id).and_then(|ws| ws.hovered) {
+        Some(hovered) => crate::cursor::screen_changed(server.cursor, hovered),
+        None => crate::cursor::keep_focus(server.cursor),
+    }
+}
+
 /// Open the focused output's special workspace over what it shows, or
 /// close it; keyboard focus goes to what is then on top.
 pub(crate) unsafe fn toggle_special(server: &mut Server) {
@@ -135,9 +159,12 @@ pub(crate) unsafe fn toggle_special(server: &mut Server) {
     }
     let out = active_output(server);
     let on = !server.outputs[out].special_shown;
+    leave(server, shown_on(server, out));
     set_special_shown(server, out, on);
     refresh(server);
-    focus_windows_of(server, shown_on(server, out));
+    let id = shown_on(server, out);
+    focus_windows_of(server, id);
+    shown_again(server, id);
 }
 
 /// Move the focused window into the focused output's special workspace,
@@ -542,12 +569,15 @@ pub(crate) unsafe fn focus(server: &mut Server, id: usize) {
     };
     // Switching workspaces, even to the one under it, closes the special.
     let closed = server.outputs[target].special_shown;
+    if target == here && from == id && !closed {
+        return;
+    }
+    leave(server, shown_on(server, target));
     set_special_shown(server, target, false);
     if target == here && from == id {
-        if closed {
-            refresh(server);
-            focus_windows_of(server, id);
-        }
+        refresh(server);
+        focus_windows_of(server, id);
+        shown_again(server, id);
         return;
     }
     let before = server.outputs[target].workspace;
@@ -558,6 +588,7 @@ pub(crate) unsafe fn focus(server: &mut Server, id: usize) {
         warp_to(server, target);
     }
     focus_windows_of(server, id);
+    shown_again(server, id);
     eprintln!(
         "0xin: output {} -> workspace {}",
         server.outputs[target].name,
@@ -652,6 +683,9 @@ pub(crate) unsafe fn move_focused_window(server: &mut Server, id: usize, follow:
 
     if follow {
         focus(server, id);
+        // It is the window carried along that has focus there, and keeps
+        // it whatever the pointer moves onto next.
+        crate::cursor::keep_focus(server.cursor);
     } else {
         // The destination may or may not be on screen somewhere.
         refresh(server);
