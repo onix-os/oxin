@@ -783,6 +783,10 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
             shift_windows(server, s.from, 0);
             shift_windows(server, s.to, 0);
             slid_out.push(s.from);
+            // Whatever slid in is where it stays, under a cursor that was
+            // pointed at what was there before; even when what slid out was
+            // empty, and is gone by now.
+            arrived_any = true;
             continue;
         }
         s.shift = rounded(s.motion.at(now).0);
