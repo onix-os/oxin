@@ -19,7 +19,9 @@
 use luna::{Callback, CallbackReturn, Context, Error, Execution, IntoValue, Table, Value};
 
 use crate::config::names::{mod_name, parse_mods};
-use crate::config::{AnimStyle, Animations, Config, Direction, MonitorLayout, TileDrag, MOD_LOGO};
+use crate::config::{
+    AnimStyle, Animations, Config, Direction, MonitorLayout, TileDrag, DRAWN_STYLES, MOD_LOGO,
+};
 
 use super::host::with_setting_target;
 
@@ -228,7 +230,7 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
     for (kind, ms) in animation_kinds(&cfg.animations) {
         animations.set(ctx, kind, i64::from(ms))?;
     }
-    animations.set(ctx, "style", cfg.animations.style.name())?;
+    animations.set(ctx, "style", cfg.animations.style.as_name())?;
     oxin.set_raw(
         &ctx,
         "animations".into_value(ctx),
@@ -459,12 +461,7 @@ fn apply<'gc>(
                         let k = want_string("animations", k)?;
                         if k == "style" {
                             let s = want_string("animations.style", v)?;
-                            animations.style = AnimStyle::from_name(&s).ok_or_else(|| {
-                                format!(
-                                    "oxin.animations.style: expected \"rain\" or \"fade\", \
-                                     got {s:?}"
-                                )
-                            })?;
+                            animations.style = drawn_style(&s)?;
                             continue;
                         }
                         let slot = match k.as_str() {
@@ -537,6 +534,28 @@ const RAIN_COLORS_MAX: usize = 8;
 
 /// The message for a name the module does not have. Naming the nearest known
 /// setting turns the common case — a typo — into a one-line fix.
+/// The style named `s`, if 0xin draws it; otherwise why not. kine knows more
+/// styles than 0xin draws so far, and one (`shockwave`) is a pulse rather than
+/// a way to open and close.
+fn drawn_style(s: &str) -> Result<AnimStyle, String> {
+    let list = DRAWN_STYLES
+        .map(|d| format!("{:?}", d.as_name()))
+        .join(", ");
+    match AnimStyle::from_name(s) {
+        Some(style) if DRAWN_STYLES.contains(&style) => Ok(style),
+        Some(style) if !style.is_transition() => Err(format!(
+            "oxin.animations.style: {s:?} is a pulse, not a way for a window to open and \
+             close; it takes one of {list}"
+        )),
+        Some(_) => Err(format!(
+            "oxin.animations.style: 0xin doesn't draw {s:?} yet; it takes one of {list}"
+        )),
+        None => Err(format!(
+            "oxin.animations.style: expected one of {list}, got {s:?}"
+        )),
+    }
+}
+
 fn unknown_setting(name: &str) -> String {
     match SETTINGS.iter().copied().min_by_key(|k| distance(k, name)) {
         Some(near) if distance(near, name) <= 3 => {

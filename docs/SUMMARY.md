@@ -50,3 +50,4 @@
 - [Stage 37 — A Special Workspace per Monitor](phases/stage-37-special-workspaces.md)
 - [Stage 38 — Drag and Drop](phases/stage-38-drag-and-drop.md)
 - [Stage 39 — Windows Open and Close in the Rain](phases/stage-39-rain.md)
+- [Stage 40 — Open and Close Styles from kine](phases/stage-40-kine-styles.md)

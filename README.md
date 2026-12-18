@@ -34,8 +34,9 @@ automatically to fill the screen instead of floating and overlapping.
 - **Plugins** — a neovim-shaped runtimepath (`plugin/` runs, `lua/` is required,
   `after/` last), so config somebody else wrote drops in as a directory.
 - **Animations** — windows glide to their new place when the tiles change, open and
-  close in a Matrix-style rain of glyphs (or fade and grow in and out), and workspaces
-  slide in and out (`oxin.animations`, `oxin.rain_colors`).
+  close in a Matrix-style rain of glyphs (or fade and grow in and out, or switch off and
+  on like an old tube), and workspaces slide in and out (`oxin.animations`,
+  `oxin.rain_colors`).
 - **Pointer + cursor** with click-to-focus, or focus-follows-mouse
   (`oxin.focus_follows_mouse = true`). Apps ask for their cursor by name
   (`cursor-shape-v1`), drawn from one theme for all, Adwaita unless you pick another
@@ -277,7 +278,7 @@ oxin.cursor = { theme = "Adwaita", size = 24 }  -- unset: XCURSOR_THEME/SIZE, el
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
 oxin.animations = { layout = 200, open = 360, close = 380, workspace = 250,  -- ms; 0 or false: off
-                    style = "rain" }  -- how windows open and close: rain | fade
+                    style = "rain" }  -- how windows open and close: rain | fade | crt
 oxin.rain_colors = { { 0.35, 0.65, 1.0 } }  -- the rain's colours, one per column; unset: the focused border's
 
 -- Monitors without a position of their own: "right" of the main one (the
@@ -704,7 +705,12 @@ a Matrix-style rain of glyphs, after the floats of
 window, each a little sooner or later and faster or slower than the next,
 uncovering it as it opens and wiping it away as it closes. `"fade"` fades and
 grows a window in, and fades and shrinks it out; it looks right at about 150
-ms, the rain at about 360. `rain_colors` is a list of up to eight colours,
+ms, the rain at about 360. `"crt"` switches a window off like an old tube:
+it squashes into a bright band with scanlines, then a line that shrinks to a
+dot, and opening plays that backwards. The styles come from
+[kine](https://github.com/sn3rt/kine), the animation crate 0xin shares with
+other tools; one kine has that 0xin doesn't draw yet is refused with the
+list of those it does. `rain_colors` is a list of up to eight colours,
 each column falling in one of them; unset, the rain takes the focused
 border's colour, so it follows a theme that sets that. Gliding and sliding move on a spring:
 they ease in over a frame or two and settle gently, a change of plan mid-way

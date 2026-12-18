@@ -136,6 +136,14 @@ void main() {
 /// The texture shaders differ only in the sampler and in whether the
 /// texture's alpha counts; `{sampler}` and `{sample}` are filled in.
 ///
+/// `tone` changes a window's colours while it switches off or on like a
+/// tube (`crate::anim::Look`): `x` its brightness, darker below 1 and washed
+/// towards white above it, all white at 2; `y` how much every other line of
+/// `z` buffer pixels is darkened; `w` 1 when those lines run along the
+/// buffer's rows, 0 when the output is on its side and they run down it.
+/// Lines are counted from the window's centre (`v_round`), as the corners
+/// are. As it is, `tone` is (1, 0, 1, 1) and nothing changes.
+///
 /// With `radius` above 0 the texture is cut to the rounded box of half-size
 /// `round_half`: anything outside the box (a client-drawn shadow) goes, the
 /// straight edges stay as sharp as the pixel grid they sit on, and only the
@@ -149,9 +157,19 @@ uniform {sampler} tex;
 uniform float alpha;
 uniform vec2 round_half;
 uniform float radius;
+uniform vec4 tone;
 
 void main() {
 	vec4 color = {sample} * alpha;
+	if (tone.x != 1.0 || tone.y > 0.0) {
+		if (tone.x > 1.0) {
+			color.rgb = mix(color.rgb, vec3(color.a), min(tone.x - 1.0, 1.0));
+		} else {
+			color.rgb *= tone.x;
+		}
+		float along = tone.w > 0.5 ? v_round.y : v_round.x;
+		color.rgb *= 1.0 - 0.5 * tone.y * mod(floor(along / tone.z), 2.0);
+	}
 	if (radius > 0.0) {
 		vec2 p = abs(v_round);
 		if (p.x > round_half.x || p.y > round_half.y) {
@@ -224,6 +242,7 @@ pub(crate) struct TexProgram {
     round_frame: GLint,
     round_half: GLint,
     radius: GLint,
+    tone: GLint,
     pos: GLuint,
 }
 
@@ -319,6 +338,7 @@ unsafe fn tex_program(extension: &str, sampler: &str, sample: &str) -> Result<Te
         round_frame: uniform(program, "round_frame"),
         round_half: uniform(program, "round_half"),
         radius: uniform(program, "radius"),
+        tone: uniform(program, "tone"),
         pos: attrib(program, "pos"),
     })
 }
@@ -454,9 +474,24 @@ pub(crate) struct Rounding {
     pub radius: f32,
 }
 
+/// A window's colours changed as it switches off or on like a tube
+/// (`TEX_FRAG`'s `tone`): its brightness, how much every other line of
+/// `line` buffer pixels is darkened, whether those run along the buffer's
+/// rows (`upright`) or down them, and the window's box (buffer pixels),
+/// whose centre the lines are counted from.
+#[derive(Clone, Copy)]
+pub(crate) struct Tone {
+    pub bright: f32,
+    pub scanlines: f32,
+    pub line: f32,
+    pub upright: bool,
+    pub rect: super::geom::Rect,
+}
+
 /// How a texture is drawn: the part of it (`src`, texture pixels), where to
 /// (`dst`, buffer pixels), turned by `transform`, at `alpha`, `nearest`
-/// sampling or bilinear, cut to `round` if it belongs to a rounded window.
+/// sampling or bilinear, cut to `round` if it belongs to a rounded window,
+/// its colours changed by `tone`.
 pub(crate) struct TextureDraw {
     pub tex: GlTexture,
     pub src: (f64, f64, f64, f64),
@@ -465,6 +500,7 @@ pub(crate) struct TextureDraw {
     pub alpha: f32,
     pub nearest: bool,
     pub round: Option<Rounding>,
+    pub tone: Option<Tone>,
 }
 
 /// Draw a texture; false when it needs a program this driver lacks.
@@ -510,20 +546,22 @@ pub(crate) unsafe fn draw_texture(
     );
     let tex_m = super::geom::tex_matrix(normalised, draw.transform);
     glUniformMatrix3fv(p.tex_proj, 1, 0, tex_m.as_ptr());
+    // Where each pixel is from the centre of the window's box, for the
+    // corners and the scanlines (the same box when both are there).
+    let frame = draw.round.map(|r| r.rect).or(draw.tone.map(|t| t.rect));
+    if let Some(b) = frame {
+        let (cx, cy) = (b.x as f32 + b.w as f32 / 2.0, b.y as f32 + b.h as f32 / 2.0);
+        let d = &draw.dst;
+        glUniform4f(
+            p.round_frame,
+            d.x as f32 - cx,
+            d.y as f32 - cy,
+            d.w as f32,
+            d.h as f32,
+        );
+    }
     match draw.round {
         Some(round) => {
-            let (cx, cy) = (
-                round.rect.x as f32 + round.rect.w as f32 / 2.0,
-                round.rect.y as f32 + round.rect.h as f32 / 2.0,
-            );
-            let d = &draw.dst;
-            glUniform4f(
-                p.round_frame,
-                d.x as f32 - cx,
-                d.y as f32 - cy,
-                d.w as f32,
-                d.h as f32,
-            );
             glUniform2f(
                 p.round_half,
                 round.rect.w as f32 / 2.0,
@@ -532,6 +570,16 @@ pub(crate) unsafe fn draw_texture(
             glUniform1f(p.radius, round.radius);
         }
         None => glUniform1f(p.radius, 0.0),
+    }
+    match draw.tone {
+        Some(t) => glUniform4f(
+            p.tone,
+            t.bright,
+            t.scanlines,
+            t.line,
+            if t.upright { 1.0 } else { 0.0 },
+        ),
+        None => glUniform4f(p.tone, 1.0, 0.0, 1.0, 1.0),
     }
     draw_clipped(p.pos, &draw.dst, clips);
     glBindTexture(tex.target, 0);

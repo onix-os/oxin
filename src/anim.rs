@@ -1,6 +1,6 @@
 //! Animations: windows glide to a new place in the layout instead of
-//! jumping there, fade and grow in as they open, and fade and shrink out as
-//! they close; workspaces slide in and out (`oxin.animations`).
+//! jumping there, and open and close in a style (a fade, the rain, a tube
+//! switching off and on); workspaces slide in and out (`oxin.animations`).
 //!
 //! Layout code says where a window goes (`place`); this module decides
 //! whether it gets there at once or over about `oxin.animations.layout`
@@ -13,8 +13,10 @@
 //! animation crate 0xin shares with the user's other tools): they speed up over a
 //! frame or two rather than jump into motion, slow down gently, and a new
 //! target mid-way carries on from where they are, as fast as they go.
-//! Opening and closing, which only fade and scale or rain (`rain`), run on
-//! a clock and a curve (`Timer`). Every frame moves things to where they are when the
+//! Opening and closing run on a clock (`Timer`, kine's `Timeline`), and
+//! look like the style says (`oxin.animations.style`): a fade and grow, the
+//! rain, or a tube switching off and on, each worked out by kine
+//! (`kine::effects`) and drawn by our renderer. Every frame moves things to where they are when the
 //! output will show it (`output::frame_time`), not when it is drawn, so the
 //! steps stay even however late the frame is handled.
 //!
@@ -22,12 +24,12 @@
 //! wlroots draws the frame too. The size can't: a client's buffer is the
 //! size it last committed. Our renderer stretches it to the animated box
 //! (`render::frame`) and the border follows that box; when wlroots draws,
-//! both stay at the client's own size. Fading and scaling are our
+//! both stay at the client's own size. Opening and closing are our
 //! renderer's alone, so while wlroots draws, a window just appears and
 //! disappears.
 //!
 //! A closing window has unmapped by the time anything is drawn, so what
-//! fades out is a copy of its scene tree made the moment it went
+//! goes is a copy of its scene tree made the moment it went
 //! (`Closing`): new scene buffers holding the client's last buffers, which
 //! keeps them, and their textures, alive until the copy goes.
 //!
@@ -42,7 +44,9 @@
 use std::os::raw::c_void;
 use std::time::Instant;
 
-use kine::clock::{ease_in_out_quad, ease_out_cubic, ease_out_quad};
+use kine::clock::{Dir, Timeline};
+use kine::effects::crt::CrtCollapse;
+use kine::effects::fade::{FadeZoom, DEFAULT_MIN_ZOOM};
 use kine::effects::rain::Rain;
 // Each edge rounds on its own, so it moves smoothly by itself, rather than
 // the right edge following two roundings (of `x` and `w`) and wobbling.
@@ -58,16 +62,6 @@ use crate::wlr;
 /// work in.
 pub(crate) type Rect = kine::spring::RectI32;
 
-/// How far along, eased by `curve`, an animation of `ms` milliseconds that
-/// started at `start` is at `now`: 1 once it is over.
-fn progress(start: Instant, ms: u32, now: Instant, curve: fn(f64) -> f64) -> f64 {
-    if ms == 0 {
-        return 1.0;
-    }
-    let elapsed = now.saturating_duration_since(start).as_secs_f64() * 1000.0;
-    curve(elapsed / f64::from(ms))
-}
-
 /// The spring a window or workspace moves on, set to `ms` milliseconds:
 /// critically damped, so from rest it speeds up smoothly, is 99.5% of the
 /// way there by then, slows down gently and never goes past. A new target
@@ -82,82 +76,100 @@ fn spring(ms: u32) -> SpringParams {
 /// A window gliding to its place in the layout: its edges on springs.
 type Move = Spring<4>;
 
-/// An animation that isn't a move: when it started and how long it takes,
-/// and for a window opening or closing in the rain, which rain.
+/// A window opening (`Dir::In`) or closing (`Dir::Out`): kine's timeline,
+/// which also holds a seed of its own, so no two windows rain alike; and
+/// the style it started in, which it keeps to the end, whatever a reload
+/// sets meanwhile.
 #[derive(Clone, Copy)]
 struct Timer {
-    start: Instant,
-    ms: u32,
-    rain: Option<u32>,
+    line: Timeline,
+    style: AnimStyle,
 }
 
-/// How a window is drawn, besides where: at `alpha`, and scaled by `zoom`
-/// about the centre of its box, border and menus included; or cut to what
-/// the `rain` over it has uncovered. Our renderer's alone.
+/// How a window is drawn, besides where: at `alpha`; scaled by `zoom`
+/// (across, down) about the centre of its box, border and menus included;
+/// at a brightness (`bright`) with `scanlines` over it; or cut to what the
+/// `rain` over it has uncovered. Our renderer's alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Look {
     pub(crate) alpha: f32,
-    pub(crate) zoom: f64,
+    pub(crate) zoom: (f64, f64),
+    /// 1 as it is; below that darker; above it washed towards white, all
+    /// white at 2, like an overdriven tube.
+    pub(crate) bright: f32,
+    /// How much every other line of pixels is darkened, 0 to 1: a tube's.
+    pub(crate) scanlines: f32,
     pub(crate) rain: Option<Rain>,
 }
 
-/// How small an opening window starts.
-const OPEN_ZOOM: f64 = 0.9;
-
-/// An opening window `e` of the way in.
-fn open_look(e: f64) -> Look {
-    Look {
-        alpha: e as f32,
-        zoom: OPEN_ZOOM + (1.0 - OPEN_ZOOM) * e,
-        rain: None,
-    }
-}
-
-/// How small a closing window ends.
-const CLOSE_ZOOM: f64 = 0.9;
-
-/// A closing window `e` of the way out.
-fn close_look(e: f64) -> Look {
-    Look {
-        alpha: (1.0 - e) as f32,
-        zoom: 1.0 - (1.0 - CLOSE_ZOOM) * e,
-        rain: None,
-    }
-}
-
-/// A window opening (`showing`) or closing in rain `seed`, `t` of the way
-/// through: hexe's curves, quick-then-settling in, slow-quick-slow out.
-fn rain_look(showing: bool, t: &Timer, now: Instant) -> Look {
-    let curve = if showing {
-        ease_out_quad
-    } else {
-        ease_in_out_quad
-    };
-    let elapsed = now.saturating_duration_since(t.start).as_millis();
-    Look {
+impl Look {
+    /// As it is: opaque, full size, nothing over it.
+    pub(crate) const PLAIN: Look = Look {
         alpha: 1.0,
-        zoom: 1.0,
-        rain: Some(Rain {
-            showing,
-            p: progress(t.start, t.ms, now, curve) as f32,
-            seed: t.rain.unwrap_or(0),
-            elapsed_ms: elapsed.min(u128::from(u32::MAX)) as u32,
-        }),
+        zoom: (1.0, 1.0),
+        bright: 1.0,
+        scanlines: 0.0,
+        rain: None,
+    };
+
+    /// Whether it is scaled at all.
+    pub(crate) fn zoomed(&self) -> bool {
+        self.zoom != (1.0, 1.0)
+    }
+
+    /// Whether its colours change (`bright`, `scanlines`).
+    pub(crate) fn toned(&self) -> bool {
+        self.bright != 1.0 || self.scanlines > 0.0
     }
 }
 
-/// The timer for a window starting to open or close over `ms`, raining if
-/// that is the style.
-fn start_timer(server: &Server, ms: u32) -> Timer {
+/// How `t` has a window look at `now`, in its style. kine works each out:
+/// - `fade` fades and grows it in, fades and shrinks it out, on an ease-out
+///   curve (`FadeZoom`);
+/// - `rain` has glyphs fall down it on hexe's curves, quick-then-settling in,
+///   slow-quick-slow out (`Rain`);
+/// - `crt` squashes it to a bright line and the line to a dot that fades, as
+///   a tube switching off, and plays that backwards to switch it on
+///   (`CrtCollapse`, which eases each half itself).
+fn look_at(t: &Timer, now: Instant) -> Look {
+    match t.style {
+        AnimStyle::Rain => Look {
+            rain: Some(Rain::from_timeline(&t.line, now)),
+            ..Look::PLAIN
+        },
+        AnimStyle::Crt => {
+            let f = CrtCollapse::default().frame(t.line.t_out(now));
+            Look {
+                alpha: f.alpha,
+                zoom: (f64::from(f.scale_x), f64::from(f.scale_y)),
+                bright: f.brightness,
+                scanlines: f.scanline_intensity,
+                rain: None,
+            }
+        }
+        // The config only takes the styles 0xin draws
+        // (`config::DRAWN_STYLES`); anything else fades.
+        _ => {
+            let f = FadeZoom::from_timeline(&t.line, now, DEFAULT_MIN_ZOOM);
+            Look {
+                alpha: f.alpha,
+                zoom: (f.zoom, f.zoom),
+                ..Look::PLAIN
+            }
+        }
+    }
+}
+
+/// The timer for a window starting to open (`Dir::In`) or close over `ms`,
+/// in the configured style.
+fn start_timer(server: &Server, dir: Dir, ms: u32) -> Timer {
     Timer {
-        start: Instant::now(),
-        ms,
-        // A new rain for each window, so no two fall alike.
-        rain: (server.config.animations.style == AnimStyle::Rain).then(kine::hash::next_seed32),
+        line: Timeline::start(dir, ms, Instant::now()),
+        style: server.config.animations.style,
     }
 }
 
-/// A window that has closed, still drawn while it fades and shrinks out: a
+/// A window that has closed, still drawn while it goes: a
 /// flat copy of its scene tree as it was when it went (`close`).
 pub(crate) struct Closing {
     tree: *mut wlr::wlr_scene_tree,
@@ -297,26 +309,23 @@ pub(crate) unsafe fn look(tl: *mut Toplevel) -> Option<Look> {
 }
 
 /// `tl` has just been shown for the first time, or a scratchpad shown
-/// again: fade and grow it in, or let the rain uncover it. Only our
-/// renderer can draw that.
+/// again: bring it in, in the configured style. Only our renderer can draw
+/// that.
 pub(crate) unsafe fn open(server: &Server, tl: *mut Toplevel) {
     let ms = server.config.animations.open;
     if ms == 0 || !server.own_render.active() {
         return;
     }
-    let timer = start_timer(server, ms);
+    let timer = start_timer(server, Dir::In, ms);
     (*tl).anim.opening = Some(timer);
-    // Not drawn at all until the first tick has worked out how.
-    (*tl).anim.look = Some(match timer.rain {
-        Some(_) => rain_look(true, &timer, timer.start),
-        None => open_look(0.0),
-    });
+    // As it starts, until the first tick has moved it on.
+    (*tl).anim.look = Some(look_at(&timer, timer.line.start));
     redraw_all(server);
 }
 
 /// `tl` is about to unmap, or a scratchpad to hide: keep drawing it as it
-/// is now, fading and shrinking out, or wiped away by the rain. Only for a
-/// window on screen, and only our renderer can draw it.
+/// is now while it goes, in the configured style. Only for a window on
+/// screen, and only our renderer can draw it.
 pub(crate) unsafe fn close(server: &mut Server, tl: *mut Toplevel) {
     let ms = server.config.animations.close;
     let node: *mut wlr::wlr_scene_node = &mut (*(*tl).scene_tree).node;
@@ -336,16 +345,13 @@ pub(crate) unsafe fn close(server: &mut Server, tl: *mut Toplevel) {
     let surface = crate::xdg_shell::surface((*tl).xdg_toplevel);
     copy_children((*tl).scene_tree, tree, (0, 0), true, surface);
     let round = server.config.corner_radius > 0 && !(*tl).fullscreen;
-    let timer = start_timer(server, ms);
+    let timer = start_timer(server, Dir::Out, ms);
     server.closing.push(Closing {
         tree,
         size,
         round,
         timer,
-        look: match timer.rain {
-            Some(_) => rain_look(false, &timer, timer.start),
-            None => close_look(0.0),
-        },
+        look: look_at(&timer, timer.line.start),
     });
     redraw_all(server);
 }
@@ -732,14 +738,11 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
         for &tl in &ws.windows {
             if let Some(t) = (*tl).anim.opening {
                 moved = true;
-                let e = progress(t.start, t.ms, now, ease_out_cubic);
-                if e >= 1.0 {
+                if t.line.is_finished(now) {
                     (*tl).anim.opening = None;
                     (*tl).anim.look = None;
-                } else if t.rain.is_some() {
-                    (*tl).anim.look = Some(rain_look(true, &t, now));
                 } else {
-                    (*tl).anim.look = Some(open_look(e));
+                    (*tl).anim.look = Some(look_at(&t, now));
                 }
             }
             let Some(mut m) = (*tl).anim.moving else {
@@ -805,16 +808,11 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
     }
     server.closing.retain_mut(|c| {
         moved = true;
-        let e = progress(c.timer.start, c.timer.ms, now, ease_out_cubic);
-        if e >= 1.0 {
+        if c.timer.line.is_finished(now) {
             wlr::wlr_scene_node_destroy(&mut (*c.tree).node);
             return false;
         }
-        c.look = if c.timer.rain.is_some() {
-            rain_look(false, &c.timer, now)
-        } else {
-            close_look(e)
-        };
+        c.look = look_at(&c.timer, now);
         true
     });
     // Once more after the last step too, which puts the content back at its
@@ -953,6 +951,7 @@ mod tests {
 
     #[test]
     fn the_curve_starts_fast_and_lands_on_one() {
+        use kine::clock::ease_out_cubic;
         assert_eq!(ease_out_cubic(0.0), 0.0);
         assert_eq!(ease_out_cubic(1.0), 1.0);
         assert_eq!(ease_out_cubic(2.0), 1.0, "past the end stays there");
@@ -1079,45 +1078,41 @@ mod tests {
         assert_eq!(h.velocity_at(now + ms(150)), [0.0; 2]);
     }
 
-    #[test]
-    fn an_opening_window_comes_from_nothing_to_as_it_is() {
-        assert_eq!(
-            open_look(0.0),
-            Look {
-                alpha: 0.0,
-                zoom: OPEN_ZOOM,
-                rain: None
-            }
-        );
-        assert_eq!(
-            open_look(1.0),
-            Look {
-                alpha: 1.0,
-                zoom: 1.0,
-                rain: None
-            }
-        );
-        let half = open_look(0.5);
-        assert!(half.alpha > 0.0 && half.alpha < 1.0);
-        assert!(half.zoom > OPEN_ZOOM && half.zoom < 1.0);
+    /// A timer in `style` that started at `start` and takes 400 ms.
+    fn timer(style: AnimStyle, dir: Dir, start: Instant) -> Timer {
+        Timer {
+            line: Timeline::with_seed(dir, 400, 3, start),
+            style,
+        }
     }
 
     #[test]
-    fn a_closing_window_goes_from_as_it_is_to_nothing() {
+    fn a_fading_window_comes_from_nothing_and_goes_to_nothing() {
+        let start = Instant::now();
+        let open = timer(AnimStyle::Fade, Dir::In, start);
+        let at = |t: &Timer, n| look_at(t, start + ms(n));
         assert_eq!(
-            close_look(0.0),
-            Look {
-                alpha: 1.0,
-                zoom: 1.0,
-                rain: None
-            }
-        );
-        assert_eq!(
-            close_look(1.0),
+            at(&open, 0),
             Look {
                 alpha: 0.0,
-                zoom: CLOSE_ZOOM,
-                rain: None
+                zoom: (0.9, 0.9),
+                ..Look::PLAIN
+            }
+        );
+        assert_eq!(at(&open, 400), Look::PLAIN);
+        let half = at(&open, 200);
+        // On the ease-out curve: more than half-way at half time.
+        assert!(half.alpha > 0.8 && half.alpha < 1.0, "{half:?}");
+        assert!(half.zoom.0 > 0.9 && half.zoom.0 < 1.0 && half.zoom.0 == half.zoom.1);
+
+        let close = timer(AnimStyle::Fade, Dir::Out, start);
+        assert_eq!(at(&close, 0), Look::PLAIN);
+        assert_eq!(
+            at(&close, 400),
+            Look {
+                alpha: 0.0,
+                zoom: (0.9, 0.9),
+                ..Look::PLAIN
             }
         );
     }
@@ -1125,24 +1120,54 @@ mod tests {
     #[test]
     fn a_window_rains_in_and_out_on_hexes_curves() {
         let start = Instant::now();
-        let t = Timer {
-            start,
-            ms: 400,
-            rain: Some(3),
+        let at = |dir, n| {
+            let look = look_at(&timer(AnimStyle::Rain, dir, start), start + ms(n));
+            assert_eq!((look.alpha, look.zoom), (1.0, (1.0, 1.0)), "only the rain");
+            look.rain.expect("raining")
         };
-        let at = |showing, ms| {
-            let look = rain_look(showing, &t, start + Duration::from_millis(ms));
-            (look.alpha, look.zoom, look.rain.expect("raining"))
-        };
-        let (alpha, zoom, first) = at(true, 0);
-        assert_eq!((alpha, zoom, first.p, first.seed), (1.0, 1.0, 0.0, 3));
+        let first = at(Dir::In, 0);
+        assert_eq!((first.p, first.seed), (0.0, 3));
         assert!(first.showing);
-        assert_eq!(at(true, 400).2.p, 1.0);
+        assert_eq!(at(Dir::In, 400).p, 1.0);
         // In settles quickly; out starts slowly.
-        assert!(at(true, 100).2.p > 0.25);
-        assert!(at(false, 100).2.p < 0.25);
-        assert!(!at(false, 100).2.showing);
-        assert_eq!(at(false, 250).2.elapsed_ms, 250);
+        assert!(at(Dir::In, 100).p > 0.25);
+        assert!(at(Dir::Out, 100).p < 0.25);
+        assert!(!at(Dir::Out, 100).showing);
+        assert_eq!(at(Dir::Out, 250).elapsed_ms, 250);
+    }
+
+    #[test]
+    fn a_tube_squashes_to_a_bright_line_then_a_dot_and_back() {
+        let start = Instant::now();
+        let close = timer(AnimStyle::Crt, Dir::Out, start);
+        let at = |t: &Timer, n| look_at(t, start + ms(n));
+        assert_eq!(at(&close, 0), Look::PLAIN);
+        // Squashing (kine splits the two halves at 55%): flatter, brighter,
+        // scanlines showing, still all there.
+        let squash = at(&close, 150);
+        assert!(squash.zoom.1 < 0.5 && squash.zoom.0 >= 1.0, "{squash:?}");
+        assert!(squash.bright > 1.5 && squash.scanlines > 0.5 && squash.alpha == 1.0);
+        // Then a line narrowing to a dot, fading out.
+        let dot = at(&close, 370);
+        assert!(dot.zoom.1 <= 0.02 && dot.zoom.0 < 0.5, "{dot:?}");
+        assert!(dot.alpha > 0.0 && dot.alpha < 1.0);
+        assert_eq!(at(&close, 400).alpha, 0.0);
+        assert!(at(&close, 150).rain.is_none());
+
+        // Switching on plays the same backwards.
+        let open = timer(AnimStyle::Crt, Dir::In, start);
+        assert_eq!(at(&open, 0).alpha, 0.0);
+        assert_eq!(at(&open, 250), at(&close, 150));
+        assert_eq!(at(&open, 400), Look::PLAIN);
+    }
+
+    #[test]
+    fn the_look_follows_the_style_its_timer_started_in() {
+        // What a timer started in, not what the config says now.
+        let start = Instant::now();
+        let t = timer(AnimStyle::Crt, Dir::Out, start);
+        assert!(look_at(&t, start + ms(150)).toned());
+        assert!(!look_at(&timer(AnimStyle::Fade, Dir::Out, start), start + ms(150)).toned());
     }
 
     #[test]

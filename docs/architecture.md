@@ -111,7 +111,7 @@ input, gestures included.
 | `src/seat.rs`, `cursor.rs`, `touchpad.rs`, `touch.rs`, `dnd.rs` | Keyboards, pointer, touchpad and touchscreen input, gestures and drag-and-drop included |
 | `src/wl.rs`              | Listening to wlroots signals; event-loop fd and timer sources       |
 | `src/later.rs`           | Work a handler leaves for once the current event is done            |
-| `src/anim.rs`            | Animations: the clock, windows gliding, opening and closing, workspaces sliding; the springs, finger tracking, easing and the rain's layout come from [kine](https://github.com/sn3rt/kine), the animation crate 0xin shares with forn and krax |
+| `src/anim.rs`            | Animations: the clock, windows gliding, opening and closing, workspaces sliding; the springs, finger tracking, the clock, and how each open and close style (fade, rain, crt) looks come from [kine](https://github.com/sn3rt/kine), the animation crate 0xin shares with forn and krax |
 | `build.rs`, `wrapper.h`  | The FFI pipeline: pkg-config, wayland-scanner, bindgen              |
 
 This division isn't fixed in stone — it's a rule of thumb refined while

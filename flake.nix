@@ -68,7 +68,7 @@
               "luna-0.5.1" = "sha256-gCdX/Ni2RbK69KMJFVzK72QSuDFVVQM2deiKXH3AvoI=";
               # kine, pinned in Cargo.toml by tag: bumping the tag means a new hash
               # here too (build once with lib.fakeHash; nix reports the real one).
-              "kine-0.1.2" = "sha256-mn34Z2dtoQMA2qbwsbpZDzpRnb7xYCqXrcEL0N32QtY=";
+              "kine-0.2.0" = "sha256-QdEOK9vCbv5tDn1Dl0qGXFTyO9SkcFUA6g78ZlHu4qA=";
             };
           };
 

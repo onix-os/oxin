@@ -309,32 +309,14 @@ impl Default for TileDrag {
     }
 }
 
-/// How a window opens and closes (`oxin.animations.style`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AnimStyle {
-    /// Glyphs rain down it, uncovering it as it opens and wiping it away as
-    /// it closes (`rain`).
-    Rain,
-    /// It fades and grows in, and fades and shrinks out.
-    Fade,
-}
+/// How a window opens and closes (`oxin.animations.style`): one of the
+/// styles of kine, the animation crate 0xin shares with the user's other
+/// tools, as far as 0xin draws them (`DRAWN_STYLES`).
+pub use kine::config::AnimStyle;
 
-impl AnimStyle {
-    pub fn name(self) -> &'static str {
-        match self {
-            AnimStyle::Rain => "rain",
-            AnimStyle::Fade => "fade",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "rain" => Some(AnimStyle::Rain),
-            "fade" => Some(AnimStyle::Fade),
-            _ => None,
-        }
-    }
-}
+/// The styles 0xin draws so far: glyphs raining down a window (`rain`), a
+/// fade and grow (`fade`), and a tube switching off and on (`crt`).
+pub const DRAWN_STYLES: [AnimStyle; 3] = [AnimStyle::Rain, AnimStyle::Fade, AnimStyle::Crt];
 
 /// How long each kind of animation takes, in milliseconds; 0 turns that
 /// kind off (`oxin.animations`).

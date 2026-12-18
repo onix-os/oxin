@@ -567,11 +567,32 @@ mod settings {
 
         let err = load("oxin.animations = { style = 'rian' }").expect_err("a typo");
         assert!(
-            err.contains("\"rain\" or \"fade\"") && err.contains("rian"),
+            err.contains("\"rain\", \"fade\", \"crt\"") && err.contains("rian"),
             "{err}"
         );
         let err = load("oxin.animations = { style = 1 }").expect_err("not a name");
         assert!(err.contains("animations.style"), "{err}");
+    }
+
+    #[test]
+    fn a_window_can_switch_off_like_a_tube_but_not_every_kine_style_is_drawn_yet() {
+        use crate::config::AnimStyle;
+        let cfg = load("oxin.animations = { style = 'crt' }").expect("loads");
+        assert_eq!(cfg.animations.style, AnimStyle::Crt);
+        let cfg =
+            load("oxin.animations = { style = 'crt' }\nassert(oxin.animations.style == 'crt')")
+                .expect("reads back");
+        assert_eq!(cfg.animations.style, AnimStyle::Crt);
+
+        // kine knows it, 0xin can't draw it yet.
+        let err = load("oxin.animations = { style = 'ember' }").expect_err("not drawn");
+        assert!(
+            err.contains("doesn't draw \"ember\" yet") && err.contains("\"crt\""),
+            "{err}"
+        );
+        // A pulse never opens or closes anything.
+        let err = load("oxin.animations = { style = 'shockwave' }").expect_err("a pulse");
+        assert!(err.contains("pulse"), "{err}");
     }
 
     #[test]

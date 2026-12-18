@@ -69,8 +69,8 @@ oxin.rain_colors = { { 0.35, 0.65, 1.0 }, { 0.6, 0.4, 1.0 } }   -- one per colum
   before its scene tree is switched off, so what rains away is a copy of it
   as it was, as for a window that unmapped. Showing it again, or bringing it
   over from another workspace, starts its opening once it is in place.
-- **Timing** (`src/anim.rs`). Opening and closing keep their clock (`Timer`)
-  and carry the run's seed. Each frame, the window's `Look` holds the rain at
+- **Timing** (`src/anim.rs`). Opening and closing keep their clock (`Timer`,
+  since stage 40 kine's `Timeline`) and carry the run's seed. Each frame, the window's `Look` holds the rain at
   that moment: easing out as it opens, and easing in and out as it closes, as
   hexe's do.
 - **Drawing** (`src/render/frame.rs`). Everything in a raining window is cut

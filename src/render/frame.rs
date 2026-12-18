@@ -12,7 +12,7 @@ use std::mem::{offset_of, MaybeUninit};
 use std::ptr;
 
 use super::geom::{box_transform, scale_box, scale_box_inner, Rect, Region, Transform};
-use super::gl::{self, GlTexture, GlyphQuad, Rounding, TextureDraw};
+use super::gl::{self, GlTexture, GlyphQuad, Rounding, TextureDraw, Tone};
 
 use crate::anim::Look;
 use crate::state::Server;
@@ -122,18 +122,13 @@ struct WindowCtx {
     rain: Option<usize>,
 }
 
-/// As it is: opaque and full size.
-const PLAIN: Look = Look {
-    alpha: 1.0,
-    zoom: 1.0,
-    rain: None,
-};
+const PLAIN: Look = Look::PLAIN;
 
 impl WindowCtx {
     /// `r`, output-relative logical, scaled with the window about the
-    /// centre of its box.
+    /// centre of its box, across and down.
     fn zoomed(&self, r: Rect) -> Rect {
-        if self.look.zoom == 1.0 {
+        if !self.look.zoomed() {
             return r;
         }
         let b = &self.logical;
@@ -141,9 +136,45 @@ impl WindowCtx {
             f64::from(b.x) + f64::from(b.w) / 2.0,
             f64::from(b.y) + f64::from(b.h) / 2.0,
         );
-        let at = |v: i32, c: f64| (c + (f64::from(v) - c) * self.look.zoom).round() as i32;
-        let (x1, y1) = (at(r.x, cx), at(r.y, cy));
-        Rect::new(x1, y1, at(r.x + r.w, cx) - x1, at(r.y + r.h, cy) - y1)
+        let (zx, zy) = self.look.zoom;
+        let at = |v: i32, c: f64, z: f64| (c + (f64::from(v) - c) * z).round() as i32;
+        let (x1, y1) = (at(r.x, cx, zx), at(r.y, cy, zy));
+        Rect::new(
+            x1,
+            y1,
+            at(r.x + r.w, cx, zx) - x1,
+            at(r.y + r.h, cy, zy) - y1,
+        )
+    }
+
+    /// The window's colours changed as its look says (`Look::bright`,
+    /// `Look::scanlines`), for its textures; None when they aren't. The
+    /// scanlines run across the screen, `scale` buffer pixels each.
+    fn tone(&self, geom: &OutputGeom) -> Option<Tone> {
+        let look = &self.look;
+        look.toned().then(|| Tone {
+            bright: look.bright,
+            scanlines: look.scanlines,
+            line: geom.scale.round().max(1.0),
+            // An output turned on its side has the screen's rows running
+            // down its buffer.
+            upright: !geom.out.swaps_axes(),
+            rect: geom.to_buffer(&self.zoomed(self.logical)),
+        })
+    }
+}
+
+/// Premultiplied `color` at `look`'s brightness: as the texture shader has
+/// it (`gl::TEX_FRAG`), but for a solid colour, which has no scanlines.
+fn toned(color: [f32; 4], look: &Look) -> [f32; 4] {
+    let b = look.bright;
+    let [r, g, bl, a] = color;
+    if b > 1.0 {
+        let w = (b - 1.0).min(1.0);
+        let mix = |c: f32| c + (a - c) * w;
+        [mix(r), mix(g), mix(bl), a]
+    } else {
+        [r * b, g * b, bl * b, a]
     }
 }
 
@@ -430,7 +461,7 @@ unsafe fn collect(
             if let Some(ctx) = window {
                 logical = ctx.zoomed(logical);
                 // Scene colours are premultiplied.
-                color = color.map(|c| c * ctx.look.alpha);
+                color = toned(color.map(|c| c * ctx.look.alpha), &ctx.look);
             }
             let dst = geom.to_buffer(&logical);
             if dst.intersect(bounds).is_none() {
@@ -511,14 +542,17 @@ unsafe fn collect(
             let alpha = (*sb).opacity * look.alpha;
             let rounding = own.filter(|ctx| ctx.round).map(|ctx| Rounding {
                 rect: geom.to_buffer(&ctx.zoomed(ctx.logical)),
-                radius: server.config.corner_radius as f32 * geom.scale * look.zoom as f32,
+                // Squashed, the corners shrink with the shorter side.
+                radius: server.config.corner_radius as f32
+                    * geom.scale
+                    * look.zoom.0.min(look.zoom.1) as f32,
             });
             // As the scene's `scene_node_opaque_region`: nothing hides below
             // a translucent node; an opaque texture hides its whole box;
             // otherwise the client's own opaque region does. A stretched or
             // scaled one claims to hide nothing, rather than scale the region
             // too: it is only for the few frames of an animation.
-            let opaque = if alpha != 1.0 || stretch.is_some() || look.zoom != 1.0 {
+            let opaque = if alpha != 1.0 || stretch.is_some() || look.zoomed() {
                 Vec::new()
             } else if !tex.has_alpha {
                 vec![geom.to_buffer_inner(&logical)]
@@ -563,6 +597,7 @@ unsafe fn collect(
                         nearest: (*sb).filter_mode
                             == wlr::wlr_scale_filter_mode_WLR_SCALE_FILTER_NEAREST,
                         round: rounding,
+                        tone: window.and_then(|ctx| ctx.tone(geom)),
                     }),
                     dst,
                     bound: None,
