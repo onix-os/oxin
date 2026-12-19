@@ -85,8 +85,12 @@ when a second borrow is taken while one is live, and the headless suite runs
 a debug build. What it can't see is state reached some other way, such as
 the texture cache through a pointer of its own. Stage 35 has the history.
 
-Where things are: `src/xdg_shell.rs` has what 0xin reads from wlroots'
-toplevels and how popups get scene nodes and stay on screen;
+Where things are: `src/window.rs` is a window whatever protocol it speaks,
+the one place policy code asks about a window's surface, names and size and
+tells it what to be; `src/xdg_shell.rs` has what 0xin reads from wlroots'
+xdg toplevels and how popups get scene nodes and stay on screen;
+`src/xwayland.rs` runs X11 apps through Xwayland, their windows joining as
+any other and their menus drawn where they ask;
 `src/layer_shell.rs` places bars and lifts their menus above windows;
 `src/scene.rs` has the solid rects and a `wlr_buffer` for pixels made on the
 CPU (the wallpaper, which `src/wallpaper.rs` decodes and scales on a
@@ -105,6 +109,7 @@ input, gestures included.
 | `src/config/`            | Config vocabulary, built-in keymap, modifier/key name resolution    |
 | `src/lua/`               | The embedded Lua layer: VM, `oxin` module, registrars, events, plugins |
 | `src/layout.rs`          | The split tree (`Node`) and its pure operations — insert/remove/resize |
+| `src/window.rs`, `xdg_shell.rs`, `xwayland.rs` | A window whatever it speaks (`Shell`: xdg-shell or X11), and each shell's own terms |
 | `src/tiling.rs`          | Tiling orchestration: syncs the tree to live state, directional focus/move, layer arrangement |
 | `src/monitors.rs`        | Where monitors sit (`monitor_layout`: right or above), and moving what is on one along with it |
 | `src/output.rs`, `input.rs`, `toplevel.rs`, `layer_shell.rs`, `keybindings.rs`, … | Per-concern policy modules, and one per protocol (`session_lock.rs`, `text_input.rs`, `decoration.rs`, …) |

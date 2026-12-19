@@ -95,6 +95,10 @@
             pkgs.libglvnd
             pkgs.libdrm
             pkgs.pixman
+            # Headers <wlr/xwayland.h> includes. The Xwayland binary itself is
+            # wlroots' own runtime dependency, its path built in.
+            pkgs.libxcb
+            pkgs.libxcb-wm
           ];
 
           # `src/lua/tests.rs` reads HOME and XDG_CONFIG_HOME to work out where a config

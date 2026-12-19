@@ -149,11 +149,13 @@ pub(crate) fn reset_signals(command: &mut Command) {
 }
 
 /// In a freshly forked child, before exec: undo the compositor's signal
-/// state, which survives exec. Our ignored SIGCHLD would make the kernel
-/// reap the client's own children, so anything reading their exit codes
-/// (shells, Qt's QProcess) breaks; and libwayland's signalfd leaves SIGINT
-/// and SIGTERM blocked, so a plain `kill -TERM` of a client would never
-/// arrive. Only async-signal-safe calls here.
+/// state where it survives exec. libwayland's signalfd leaves SIGINT and
+/// SIGTERM blocked, so a plain `kill -TERM` of a client would never arrive.
+/// SIGCHLD goes back to its default too, though exec already drops the
+/// flag that has the kernel reap our children (`main::setup_signals`): a
+/// client whose own children were reaped for it would break anything
+/// reading their exit codes (shells, Qt's QProcess). Only
+/// async-signal-safe calls here.
 fn reset_child_signals() {
     unsafe {
         wlr::signal(wlr::SIGCHLD as i32, None); // SIG_DFL

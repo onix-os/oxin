@@ -192,8 +192,9 @@ pub(crate) unsafe fn update(
     radius: i32,
     color: (f32, f32, f32),
 ) {
+    // An X11 window has no surface at all while unmapped.
     let root = crate::window::surface(tl);
-    let window_box = if width > 0 && (*root).mapped {
+    let window_box = if width > 0 && !root.is_null() && (*root).mapped {
         crate::window::window_box(tl).map(|own| size.unwrap_or(own))
     } else {
         None

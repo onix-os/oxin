@@ -53,8 +53,9 @@ cursors=$(nix build --no-link --print-out-paths nixpkgs#adwaita-icon-theme | tai
 
 # Test clients from tools/, built when their source changes: vptr (a virtual
 # pointer that can hold a button), grabkeys (a window that asks for every
-# key) and dnd (a window to drag from and drop on). Each is NAME.c plus the
-# client code of the protocols it speaks, given as "header-name:protocol.xml".
+# key), dnd (a window to drag from and drop on) and, below, x11win. Each
+# Wayland one is NAME.c plus the client code of the protocols it speaks,
+# given as "header-name:protocol.xml".
 build_tool() {
     local name=$1 bin=$out_root/bin/$1 gen=$out_root/$1-gen
     shift
@@ -76,6 +77,11 @@ build_tool grabkeys "xdg-shell:$wl_proto/stable/xdg-shell/xdg-shell.xml" \
     "inhibit:$wl_proto/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml" \
     || exit 1
 build_tool dnd "xdg-shell:$wl_proto/stable/xdg-shell/xdg-shell.xml" || exit 1
+# x11win (an X11 window, through 0xin's Xwayland) speaks plain xcb.
+x11win=$out_root/bin/x11win
+if [ ! -x "$x11win" ] || [ "$repo/tools/x11win.c" -nt "$x11win" ]; then
+    cc -o "$x11win" "$repo/tools/x11win.c" $(pkg-config --cflags --libs xcb) || exit 1
+fi
 vptr=$out_root/bin/vptr
 
 # The GPU: point 0xin (only) at the host's NVIDIA EGL/GBM libraries, which
@@ -115,7 +121,7 @@ run_one() {
         OXIN_RENDERER="$renderer" OXIN_CONFIG="$dir/init.lua" \
         XCURSOR_PATH="$cursors" XCURSOR_THEME= XCURSOR_SIZE= \
         OUT="$dir" TESTS="$here" VPTR="$vptr" GRABKEYS="$out_root/bin/grabkeys" \
-        DND="$out_root/bin/dnd" \
+        DND="$out_root/bin/dnd" X11WIN="$x11win" \
         LAYER_DEMO="$layer_demo" \
         CONFIG="$dir/init.lua" \
         VARIANT="$variant" \

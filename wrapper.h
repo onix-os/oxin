@@ -60,3 +60,4 @@
 #include <wlr/interfaces/wlr_buffer.h> // wlr_buffer_impl: pixels drawn on the CPU
 #include <wlr/types/wlr_damage_ring.h> // wlr_damage_ring_rotate_buffer
 #include <wlr/version.h>             // WLR_VERSION_STR
+#include <wlr/xwayland.h>            // X11 apps (src/xwayland.rs)

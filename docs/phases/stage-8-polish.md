@@ -46,10 +46,10 @@ layer-shell support arrived well before this stage was "next":
   hint, and clients with a remembered window size (browsers especially)
   would map at their own size and overflow across outputs.
 
-**Not yet started:** XWayland (X11 app compatibility) — the one remaining
-gate for this stage.
+**XWayland** (X11 app compatibility), the one gate left here, came later as
+its own stage: [Stage 43](stage-43-xwayland.md).
 
 ## Status
 
-**Substantially done.** Layer-shell, decorations, screencopy, and
-fullscreen are all in daily use; XWayland closes it out.
+**Done.** Layer-shell, decorations, screencopy, and fullscreen are all in
+daily use; XWayland closed it out in Stage 43.

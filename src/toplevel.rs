@@ -39,6 +39,7 @@ pub(crate) fn new_toplevel(
         fullscreen_listener: ptr::null_mut(),
         subsurface_listener: ptr::null_mut(),
         subsurface_watches: Vec::new(),
+        shell_listeners: Vec::new(),
         border: ptr::null_mut(),
         anim: Default::default(),
     }))
@@ -526,6 +527,13 @@ unsafe fn focus_changed(server: &mut Server) {
     if before == now {
         return;
     }
+    // An X11 app takes keys only once told it is the active window.
+    if !before.is_null() {
+        crate::window::activate(before, false);
+    }
+    if !now.is_null() {
+        crate::window::activate(now, true);
+    }
     for tl in [before, now] {
         if !tl.is_null() {
             apply_border(server, tl);
@@ -798,7 +806,8 @@ unsafe extern "C" fn handle_destroy(userdata: *mut c_void, _data: *mut c_void) {
 /// each tracked subsurface's own 3 listeners, freeing its box. Done when
 /// the window goes rather than relying on each subsurface's own destroy to
 /// fire first (wlroots tears down a surface's subsurfaces along with it, in
-/// an order this code should not depend on).
+/// an order this code should not depend on); an X11 window's surface also
+/// goes each time it unmaps.
 pub(crate) unsafe fn forget_surface(tl: *mut Toplevel) {
     wl::remove((*tl).commit_listener);
     wl::remove((*tl).subsurface_listener);

@@ -58,6 +58,7 @@ mod window;
 mod wl;
 mod workspaces;
 mod xdg_shell;
+mod xwayland;
 
 use input::handle_new_input;
 use layer_shell::handle_new_layer_surface;
@@ -74,8 +75,7 @@ use toplevel::{handle_keyboard_focus_change, handle_new_toplevel};
 
 /// SIGINT/SIGTERM end the session cleanly: delivered through the event
 /// loop's signalfd, so the handler is ordinary code, not a signal handler.
-/// Ignoring SIGCHLD makes the kernel reap spawned clients, which we never
-/// wait() for (`keybindings::reset_signals` undoes it in each child).
+/// The kernel reaps the clients we spawn, which we never wait() for.
 unsafe fn setup_signals(event_loop: *mut wlr::wl_event_loop, display: *mut wlr::wl_display) {
     unsafe extern "C" fn terminate(
         _signal: std::os::raw::c_int,
@@ -92,9 +92,15 @@ unsafe fn setup_signals(event_loop: *mut wlr::wl_event_loop, display: *mut wlr::
             display as *mut c_void,
         );
     }
-    // SIG_IGN is the handler value 1 on every Linux libc.
-    let ignore = std::mem::transmute::<usize, Option<unsafe extern "C" fn(std::os::raw::c_int)>>(1);
-    wlr::signal(wlr::SIGCHLD as i32, ignore);
+    // SA_NOCLDWAIT reaps them, with SIGCHLD left at its default. Ignoring
+    // SIGCHLD would reap them as well, but an ignored signal survives exec
+    // and a flag doesn't: Xwayland, which wlroots starts, waits for the
+    // xkbcomp it runs to compile keymaps, and with SIGCHLD ignored that wait
+    // fails and Xwayland gives up (dwl reaps by hand for the same reason).
+    let mut action = std::mem::MaybeUninit::<wlr::sigaction>::zeroed().assume_init();
+    action.sa_flags = wlr::SA_NOCLDWAIT as std::os::raw::c_int;
+    wlr::sigemptyset(&mut action.sa_mask);
+    wlr::sigaction(wlr::SIGCHLD as i32, &action, ptr::null_mut());
 }
 
 fn main() {
@@ -154,7 +160,7 @@ fn main() {
         wlr::wlr_renderer_init_wl_display(renderer, display);
 
         // Core client-facing globals: surfaces/regions, subsurfaces, clipboard.
-        wlr::wlr_compositor_create(display, 6, renderer);
+        let compositor = wlr::wlr_compositor_create(display, 6, renderer);
         wlr::wlr_subcompositor_create(display);
         wlr::wlr_data_device_manager_create(display);
         // Middle-click paste. The seat already confirms a client's request
@@ -202,6 +208,9 @@ fn main() {
         // under its fullscreen windows.
         let tree_special_top = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_special_fullscreen = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        // X11 apps' menus and tooltips (`xwayland`), over any window they
+        // open from, a fullscreen game's included.
+        let tree_x11_popups = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_layer_overlay = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         // What an app drags (`dnd`) shows over everything, bar the lock.
         let tree_drag_icons = wlr::wlr_scene_tree_create(&mut (*scene).tree);
@@ -253,6 +262,7 @@ fn main() {
             tree_special_floating,
             tree_special_top,
             tree_special_fullscreen,
+            tree_x11_popups,
             tree_layer_overlay,
             tree_session_lock,
             layers: Vec::new(),
@@ -297,6 +307,7 @@ fn main() {
             scratchpad_hidden: Vec::new(),
             scratchpad_spawning: Vec::new(),
             later: ptr::null_mut(),
+            xwayland: ptr::null_mut(),
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
             closing: Vec::new(),
@@ -443,6 +454,8 @@ fn main() {
         // Clients we spawn should talk to *us*, not the host compositor. (Our
         // own backend already connected to the host before this point.)
         env::set_var("WAYLAND_DISPLAY", &socket);
+        // X11 apps too: an X display of our own, DISPLAY naming it.
+        xwayland::setup(&mut server, server_ptr as *mut Server, display, compositor);
 
         if let Err(error) = control::setup(&mut server, event_loop, server_ptr) {
             eprintln!("0xin: control socket disabled: {error}");
@@ -475,6 +488,11 @@ fn main() {
 
         eprintln!("0xin: entering event loop (Ctrl-C to quit)");
         wlr::wl_display_run(display);
+
+        // Xwayland first, as dwl does: its windows go like any client's, and
+        // the X server doesn't outlive us.
+        let x = std::mem::replace(&mut server.xwayland, ptr::null_mut());
+        xwayland::destroy(x);
 
         // Disconnect clients cleanly (this fires our per-window destroy
         // handlers). We intentionally skip wl_display_destroy: tearing down

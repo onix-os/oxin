@@ -50,7 +50,8 @@ jobs:
       #
       # `clang-dev` is what bindgen needs; it pulls `clang*-libclang` (the actual
       # libclang.so) on its own. `wayland-dev` is what owns `wayland-scanner`.
-      # `libinput-dev` and `libseat-dev` arrive with `wlroots0.19-dev`.
+      # `libinput-dev` and `libseat-dev` arrive with `wlroots0.19-dev`. `libxcb-dev` and
+      # `xcb-util-wm-dev` have the headers <wlr/xwayland.h> includes (src/xwayland.rs).
       - uses: jirutka/setup-alpine@v1
         with:
           branch: edge
@@ -66,6 +67,8 @@ jobs:
             libdrm-dev
             pixman-dev
             mesa-dev
+            libxcb-dev
+            xcb-util-wm-dev
       # `rust-toolchain.toml` is deliberately not honoured here and cannot be: it is a
       # rustup file, and this is Alpine's own cargo. The pin governs the rustup/Arch
       # build; the distro compiler builds the distro binary, which is the point.

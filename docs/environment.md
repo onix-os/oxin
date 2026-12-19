@@ -9,6 +9,7 @@ version it was developed against.
 
 ```
 wlroots0.19 wayland wayland-protocols libxkbcommon libinput libdrm seatd mesa pixman pkgconf clang
+libxcb xcb-util-wm xorg-xwayland
 ```
 
 The version that matters most is **wlroots**: 0xin targets wlroots **0.19**
@@ -105,7 +106,10 @@ aarch64 target), `rust-overlay` for the toolchain, and the version read out of
 
 `buildInputs` is short, and there is one entry per pkg-config module `build.rs`
 probes: `wlroots-0.19`, `wayland-server`, `xkbcommon`, `libdrm`, `pixman-1`, `glesv2`
-and `egl`, plus `wayland-protocols` for its `pkgdatadir`. Everything else 0xin links —
+and `egl`, plus `wayland-protocols` for its `pkgdatadir`, and `libxcb` and
+`libxcb-wm` for the xcb headers `<wlr/xwayland.h>` includes (`xcb`, `xcb-icccm`,
+`xcb-ewmh`; headers only, nothing more is linked). Xwayland itself needs no entry:
+nixpkgs' wlroots has the path of its `Xwayland` built in. Everything else 0xin links —
 libseat, libgbm, libinput, libdisplay-info, libliftoff — is pulled in by wlroots and
 needs no entry. `libclang` comes from `rustPlatform.bindgenHook`, which sets the
 include arguments bindgen needs.

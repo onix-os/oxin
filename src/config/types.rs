@@ -444,6 +444,10 @@ pub struct Config {
     /// keyboard focus agree. On by default, as Hyprland warps unless
     /// `cursor:no_warps`.
     pub cursor_follows_focus: bool,
+    /// Whether X11 apps can run, through Xwayland (`crate::xwayland`),
+    /// started the first time one connects. On by default; read once at
+    /// startup, so a change takes a restart.
+    pub xwayland: bool,
     /// `oxin.cursor`: the cursor theme and size, for the cursors 0xin draws
     /// and, through `XCURSOR_THEME`/`XCURSOR_SIZE`, the apps it starts.
     /// Unset, what the session asked for, else Adwaita at 24
@@ -488,6 +492,7 @@ impl Default for Config {
             virtual_keyboard_binds: false,
             focus_follows_mouse: false,
             cursor_follows_focus: true,
+            xwayland: true,
             cursor_theme: None,
             cursor_size: None,
             tile_drag: TileDrag::default(),

@@ -42,6 +42,19 @@ fn main() {
     let egl = pkg_config::Config::new()
         .probe("egl")
         .expect("egl not found via pkg-config");
+    // X11 apps (src/xwayland.rs): wlroots' <wlr/xwayland.h> includes xcb's
+    // headers, for types in its structs. Headers only, for the same
+    // `Requires.private` reason as pixman: 0xin calls no xcb function, so
+    // nothing extra is linked.
+    let xcb: Vec<pkg_config::Library> = ["xcb", "xcb-icccm", "xcb-ewmh"]
+        .iter()
+        .map(|name| {
+            pkg_config::Config::new()
+                .cargo_metadata(false)
+                .probe(name)
+                .unwrap_or_else(|e| panic!("{name} not found via pkg-config: {e}"))
+        })
+        .collect();
 
     // 2. Generate xdg-shell-protocol.h into OUT_DIR. wlroots' xdg-shell header
     //    #includes it; wayland-scanner produces it from the protocol XML.
@@ -137,6 +150,7 @@ fn main() {
         .chain(pixman.include_paths.iter())
         .chain(glesv2.include_paths.iter())
         .chain(egl.include_paths.iter())
+        .chain(xcb.iter().flat_map(|l| l.include_paths.iter()))
         .cloned()
         .collect();
     include_paths.push(out_dir.clone());
@@ -169,8 +183,8 @@ fn main() {
         // musl each get their own layout: signals for spawning (see
         // keybindings::reset_child_signals), inotify for config reload, the
         // clock frame callbacks are stamped with.
-        .allowlist_function("signal|sigemptyset|sigprocmask|clock_gettime")
-        .allowlist_var("SIGCHLD|SIGINT|SIGTERM|SIG_SETMASK|CLOCK_MONOTONIC")
+        .allowlist_function("signal|sigaction|sigemptyset|sigprocmask|clock_gettime")
+        .allowlist_var("SIGCHLD|SIGINT|SIGTERM|SIG_SETMASK|SA_NOCLDWAIT|CLOCK_MONOTONIC")
         .allowlist_function("inotify_init1|inotify_add_watch|read")
         .allowlist_var("IN_.*")
         .layout_tests(false)

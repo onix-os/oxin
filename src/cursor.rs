@@ -182,6 +182,19 @@ pub(crate) unsafe fn set_theme(
     (*p).theme = (theme, size);
 }
 
+/// The theme's arrow, as pixels: what X11 apps show where they set no
+/// cursor of their own (`xwayland::set_cursor`). None if the theme has none.
+pub(crate) unsafe fn arrow_image(
+    cursor: *mut wlr::wlr_cursor,
+) -> Option<*mut wlr::wlr_xcursor_image> {
+    let p = pointer(cursor);
+    let arrow = wlr::wlr_xcursor_manager_get_xcursor((*p).cursor_mgr, c"default".as_ptr(), 1.0);
+    if arrow.is_null() || (*arrow).image_count == 0 {
+        return None;
+    }
+    Some(*(*arrow).images)
+}
+
 /// Hand the pointer the Server, once it exists: from now on clicks, hovers,
 /// grabs and gestures reach the policy code.
 pub(crate) unsafe fn connect(cursor: *mut wlr::wlr_cursor, server: *mut Server) {
@@ -394,6 +407,7 @@ pub(crate) unsafe fn focus_surface(p: *mut Pointer, surface: *mut wlr::wlr_surfa
     let root = wlr::wlr_surface_get_root_surface(surface);
     let layer = wlr::wlr_layer_surface_v1_try_from_wlr_surface(root);
     let focusable = crate::window::is_window(root)
+        || crate::xwayland::wants_keys(root)
         || !wlr::wlr_session_lock_surface_v1_try_from_wlr_surface(root).is_null()
         || (!layer.is_null()
             && (*layer).current.keyboard_interactive

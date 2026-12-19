@@ -94,6 +94,10 @@ pub(crate) struct Server {
     pub(crate) tree_special_floating: *mut wlr::wlr_scene_tree,
     pub(crate) tree_special_top: *mut wlr::wlr_scene_tree,
     pub(crate) tree_special_fullscreen: *mut wlr::wlr_scene_tree,
+    /// X11 apps' menus, tooltips and dropdowns (override-redirect windows,
+    /// `crate::xwayland`): over any window they open from, a fullscreen
+    /// one's included, under overlay.
+    pub(crate) tree_x11_popups: *mut wlr::wlr_scene_tree,
     pub(crate) tree_layer_overlay: *mut wlr::wlr_scene_tree,
     pub(crate) tree_session_lock: *mut wlr::wlr_scene_tree,
     /// Layer-shell surfaces (bars, panels, wallpaper) from any output.
@@ -180,6 +184,9 @@ pub(crate) struct Server {
     pub(crate) scratchpad_spawning: Vec<(String, std::time::Instant)>,
     /// Work for once the current event is done (`crate::later`).
     pub(crate) later: *mut crate::later::Later,
+    /// X11 apps' way in, or null with `oxin.xwayland = false` or no
+    /// Xwayland (`crate::xwayland`).
+    pub(crate) xwayland: *mut crate::xwayland::Xwayland,
     /// keyboard-shortcuts-inhibit-v1's requests (src/shortcuts_inhibit.rs).
     pub(crate) shortcuts_inhibit: *mut wlr::wlr_keyboard_shortcuts_inhibit_manager_v1,
     /// Whether keys passing through to the focused window was last reported
@@ -370,6 +377,9 @@ pub(crate) struct FrameCtx {
 #[derive(Clone, Copy)]
 pub(crate) enum Shell {
     Xdg(*mut wlr::wlr_xdg_toplevel),
+    /// A managed X11 window (`crate::xwayland`); its menus and tooltips
+    /// aren't windows of ours.
+    X11(*mut wlr::wlr_xwayland_surface),
 }
 
 /// One application window we track. Heap-allocated; a raw pointer to it is the
@@ -417,6 +427,9 @@ pub(crate) struct Toplevel {
     /// `window_opacity` is reapplied on each of their commits too.
     pub(crate) subsurface_listener: *mut crate::wl::Listener,
     pub(crate) subsurface_watches: Vec<*mut SubsurfaceWatch>,
+    /// Listeners only its kind of shell has, for as long as the window
+    /// exists (an X11 window's: `crate::xwayland`).
+    pub(crate) shell_listeners: Vec<*mut crate::wl::Listener>,
     /// The window border (src/border.rs). Null until a border is first shown.
     pub(crate) border: *mut crate::border::Border,
     /// Its glide to a new place, if it is on one (`crate::anim`).

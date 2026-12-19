@@ -46,6 +46,9 @@ automatically to fill the screen instead of floating and overlapping.
   under the pointer.
 - Runs real **xdg-shell apps** (terminals, browsers, …), with their **menus and
   popups** — kept on screen near an edge, and nested submenus included.
+- Runs **X11 apps** (Steam, older games and tools) through **Xwayland**, started the
+  first time one opens (`oxin.xwayland`, on by default): they tile, float, go
+  fullscreen and close like any other window.
 - Runs on a **real TTY** via libseat/logind, and **survives VT switching**
   (Ctrl+Alt+Fn away and back) without crashing or losing your windows.
 - **Layer-shell** (`wlr-layer-shell-unstable-v1`) — bars, panels and wallpaper (e.g.
@@ -106,6 +109,7 @@ Built and run on **Arch Linux**. System dependencies:
 
 ```
 wlroots0.19 wayland wayland-protocols libxkbcommon libinput libdrm seatd mesa pixman pkgconf clang
+libxcb xcb-util-wm xorg-xwayland
 ```
 
 The Rust toolchain is pinned in `rust-toolchain.toml`. Then:
@@ -274,6 +278,7 @@ oxin.border_color_focused   = { 0.35, 0.65, 1.0 }
 oxin.border_color_unfocused = { 0.25, 0.25, 0.25 }
 oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets focus
 oxin.cursor_follows_focus   = true   -- false: focus keys leave the pointer where it is
+oxin.xwayland               = true   -- false: no X11 apps (takes a restart)
 oxin.cursor = { theme = "Adwaita", size = 24 }  -- unset: XCURSOR_THEME/SIZE, else these
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
@@ -420,6 +425,31 @@ workspace's windows join the special workspace of the monitor that takes its
 workspaces, so none is out of reach. `0xinctl workspaces` lists one `special`
 line per monitor, `0xinctl windows` shows `special` as a window's workspace, and
 the event stream sends `special>>shown OUTPUT` and `special>>hidden OUTPUT`.
+
+### X11 apps
+
+Apps that only speak X11 (Steam, many games, older tools) run through Xwayland, an X
+server that is itself a client of 0xin. Nothing to set up: 0xin makes an X display at
+startup and sets `DISPLAY` for everything it starts, and Xwayland itself starts the
+first time an X11 app connects, so it costs nothing until then. `xorg-xwayland` must
+be installed (the Nix package brings its own).
+
+An X11 window is a window like any other: it tiles, floats, goes fullscreen, takes
+focus by key, click or hover, moves between workspaces and closes with `close`.
+Dialogs, tool windows and splash screens float on their own, as do windows that
+can't be resized. For window rules and scratchpads its app id is its WM_CLASS class
+(`steam`, `xterm`; `xprop WM_CLASS` shows it, the second string); `0xinctl windows`
+lists it that way too. Its menus, tooltips and dropdowns are drawn where it asks,
+over everything but overlays and the lock screen, a fullscreen game included.
+
+```lua
+oxin.xwayland = false   -- no X display, no X11 apps; takes effect at the next start
+```
+
+Two things are X11's own. An X11 app is drawn at scale 1 and stretched on a monitor
+with a larger scale, so it looks soft there. And X11 apps can read each other's
+keystrokes and windows, as they always could under X: run what you don't trust as a
+Wayland app.
 
 ### Remote desktop
 

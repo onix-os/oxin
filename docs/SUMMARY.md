@@ -53,3 +53,4 @@
 - [Stage 40 — Open and Close Styles from kine](phases/stage-40-kine-styles.md)
 - [Stage 41 — Windows Burn and Dissolve](phases/stage-41-ember-dissolve.md)
 - [Stage 42 — Bars over the Special Workspace](phases/stage-42-special-bars.md)
+- [Stage 43 — X11 Apps through Xwayland](phases/stage-43-xwayland.md)

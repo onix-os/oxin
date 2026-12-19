@@ -74,6 +74,10 @@ pub(crate) unsafe fn reload(server: &mut Server) -> Result<(), String> {
 /// float size, keyboard commands) already sees the new config; this is the
 /// rest.
 unsafe fn apply(server: &mut Server, old: &Config) {
+    if server.config.xwayland != old.xwayland {
+        eprintln!("0xin: oxin.xwayland changed; that takes a restart of 0xin");
+    }
+
     // New splits only. Reshaping a layout the user has already arranged would
     // be a surprise, not a setting.
     let vertical = server.config.first_split_vertical;
@@ -120,6 +124,7 @@ unsafe fn apply(server: &mut Server, old: &Config) {
         server.config.cursor_theme.as_deref(),
         server.config.cursor_size,
     );
+    crate::xwayland::set_cursor(server);
 
     // Never reached while locked (refused above), so this cannot re-enable
     // gestures under a lock screen.

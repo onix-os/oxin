@@ -724,6 +724,9 @@ pub(crate) unsafe fn place(server: &Server, tl: *mut Toplevel, to: Rect) {
 
 unsafe fn set_target(tl: *mut Toplevel, to: Rect) {
     ((*tl).x, (*tl).y, (*tl).w, (*tl).h) = (to.x, to.y, to.w, to.h);
+    // Where it is going, not where it is drawn on the way: an X11 app
+    // places its menus by it.
+    crate::window::placed(tl);
 }
 
 /// End any glide: the window is at its target, as drawn.

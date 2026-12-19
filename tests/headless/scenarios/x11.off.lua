@@ -1,0 +1,1 @@
+oxin.xwayland = false

@@ -687,6 +687,23 @@ mod settings {
     }
 
     #[test]
+    fn x11_apps_run_unless_told_not_to() {
+        let cfg = load("").expect("loads");
+        assert!(cfg.xwayland, "Xwayland is on by default");
+        let cfg = load(
+            r#"
+                assert(oxin.xwayland == true)
+                oxin.xwayland = false
+                assert(oxin.xwayland == false)
+            "#,
+        )
+        .expect("loads");
+        assert!(!cfg.xwayland);
+        let err = load(r#"oxin.xwayland = "no""#).expect_err("a string is not a switch");
+        assert!(err.contains("true or false"), "{err}");
+    }
+
+    #[test]
     fn remote_desktop_switches_are_booleans_with_safe_defaults() {
         let cfg = load("").expect("loads");
         assert!(

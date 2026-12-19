@@ -467,6 +467,7 @@ pub(crate) mod tests {
             fullscreen_listener: ptr::null_mut(),
             subsurface_listener: ptr::null_mut(),
             subsurface_watches: Vec::new(),
+            shell_listeners: Vec::new(),
             border: ptr::null_mut(),
             anim: Default::default(),
         }))
@@ -498,6 +499,7 @@ pub(crate) mod tests {
             tree_special_floating: ptr::null_mut(),
             tree_special_top: ptr::null_mut(),
             tree_special_fullscreen: ptr::null_mut(),
+            tree_x11_popups: ptr::null_mut(),
             tree_layer_overlay: ptr::null_mut(),
             tree_session_lock: ptr::null_mut(),
             layers: Vec::new(),
@@ -546,6 +548,7 @@ pub(crate) mod tests {
             scratchpad_hidden: Vec::new(),
             scratchpad_spawning: Vec::new(),
             later: ptr::null_mut(),
+            xwayland: ptr::null_mut(),
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
             closing: Vec::new(),
