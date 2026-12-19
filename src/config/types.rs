@@ -252,8 +252,9 @@ pub struct ScratchpadConfig {
     /// (`kitty --class`, `foot --app-id`). Defaults to `name`.
     pub app_id: String,
     pub position: ScratchpadPosition,
-    /// Percentages of the usable area. `None`: `float_size` when centered,
-    /// full width × 40% as a drop-down.
+    /// Percentages of the usable area, or as a drop-down of the tiles' area
+    /// (the usable one less the outer gap). `None`: `float_size` when
+    /// centered, full width × 40% as a drop-down.
     pub size: Option<(i32, i32)>,
 }
 

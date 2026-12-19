@@ -370,7 +370,7 @@ oxin.scratchpads["term"] = {
   cmd      = "kitty --class term -e ~/bin/mytool",  -- required
   app_id   = "term",       -- optional, defaults to the name
   position = "center",     -- "center" (default) or "top" (a drop-down)
-  size     = { 60, 60 },   -- % of the usable area
+  size     = { 60, 60 },   -- % of the usable area; a drop-down's, of the tiles'
 }
 oxin.keys["MOD+grave"] = oxin.action.scratchpad("term")
 ```
@@ -382,7 +382,9 @@ shown it is an ordinary floating window on the workspace you showed it on. Its
 window is recognised by app_id, so `cmd` has to set one (`kitty --class`,
 `foot --app-id`); a dialog it opens, or a second window with the same app_id, is
 an ordinary window. Without a `size`, a centered scratchpad uses `float_size` and
-a drop-down is full width and 40% high. Hiding it and showing it again look like
+a drop-down is full width and 40% high. A drop-down hangs from the top of the
+area the tiles fill, `gap` in from the bar and the sides, so at full width it
+lines up with them; its `size` is a percentage of that area. Hiding it and showing it again look like
 a window closing and opening: in the rain, or fading, as `oxin.animations` says
 (`open` and `close`; `0` makes it instant). Closing it (`Mod+Q`, or its program
 exiting) ends it, and the next press starts a fresh one. Any number can be

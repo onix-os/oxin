@@ -312,8 +312,29 @@ unsafe fn place_floating(server: &Server, tl: *mut Toplevel, w: i32, h: i32) {
     place_floating_at(server, tl, w, h, ScratchpadPosition::Center);
 }
 
-/// `place_floating`, or with `ScratchpadPosition::Top` against the top edge
-/// of the usable area instead of its middle (a drop-down).
+/// The box a floating window placed `at` fits in on output `o`: the usable
+/// area; or for a drop-down (`Top`), the box a lone tile gets of it, less
+/// the outer gap, so the drop-down lines up with the tiles under a bar.
+pub(crate) fn placement_area(
+    server: &Server,
+    o: &Output,
+    at: ScratchpadPosition,
+) -> (i32, i32, i32, i32) {
+    match at {
+        ScratchpadPosition::Center => (o.ux, o.uy, o.uw, o.uh),
+        ScratchpadPosition::Top => crate::layout::tree_rects(
+            &crate::layout::Node::Leaf,
+            o.ux,
+            o.uy,
+            o.uw,
+            o.uh,
+            server.config.gap,
+        )[0],
+    }
+}
+
+/// `place_floating`, or with `ScratchpadPosition::Top` against the top of
+/// the tiles' area instead of the middle of the usable one (a drop-down).
 pub(crate) unsafe fn place_floating_at(
     server: &Server,
     tl: *mut Toplevel,
@@ -325,13 +346,14 @@ pub(crate) unsafe fn place_floating_at(
         return;
     }
     let o = &server.outputs[active_output(server)];
+    let (ax, ay, aw, ah) = placement_area(server, o, at);
     // The border goes outside the window, and it has to fit as well.
     let bw = server.config.border_width;
-    let (w, h) = (w.min(o.uw - 2 * bw).max(1), h.min(o.uh - 2 * bw).max(1));
-    let x = (o.ux + (o.uw - w) / 2).max(o.ux + bw);
+    let (w, h) = (w.min(aw - 2 * bw).max(1), h.min(ah - 2 * bw).max(1));
+    let x = (ax + (aw - w) / 2).max(ax + bw);
     let y = match at {
-        ScratchpadPosition::Center => (o.uy + (o.uh - h) / 2).max(o.uy + bw),
-        ScratchpadPosition::Top => o.uy + bw,
+        ScratchpadPosition::Center => (ay + (ah - h) / 2).max(ay + bw),
+        ScratchpadPosition::Top => ay + bw,
     };
     crate::anim::place(server, tl, crate::anim::Rect { x, y, w, h });
     wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);

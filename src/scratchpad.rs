@@ -210,11 +210,12 @@ pub(crate) unsafe fn size(server: &Server, spec: &ScratchpadConfig) -> (i32, i32
         return (0, 0);
     }
     let o = &server.outputs[active_output(server)];
+    let (_, _, aw, ah) = crate::toplevel::placement_area(server, o, spec.position);
     let bw = server.config.border_width;
     let (pw, ph) = spec.size_percent(server.config.float_size);
     (
-        (o.uw * pw / 100).min(o.uw - 2 * bw).max(1),
-        (o.uh * ph / 100).min(o.uh - 2 * bw).max(1),
+        (aw * pw / 100).min(aw - 2 * bw).max(1),
+        (ah * ph / 100).min(ah - 2 * bw).max(1),
     )
 }
 
