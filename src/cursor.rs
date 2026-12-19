@@ -63,6 +63,11 @@ pub(crate) struct Pointer {
     grabbing: bool,
     pub(crate) touch: touch::Touch,
     pub(crate) touchpad: touchpad::Touchpad,
+    /// The touchpads plugged in, and their libinput devices, for
+    /// `oxin.touchpad` (`crate::libinput`).
+    pads: Vec<(*mut wlr::wlr_input_device, *mut wlr::libinput_device)>,
+    /// `oxin.touchpad`, as it was last set (`set_touchpad`).
+    pad_settings: crate::config::Touchpad,
     pub(crate) dnd: crate::dnd::Dnd,
 }
 
@@ -116,6 +121,8 @@ pub(crate) unsafe fn setup(
         grabbing: false,
         touch: touch::Touch::default(),
         touchpad: touchpad::Touchpad::default(),
+        pads: Vec::new(),
+        pad_settings: crate::config::Touchpad::default(),
         dnd: crate::dnd::Dnd::new(),
     }));
     (*cursor).data = p as *mut c_void;
@@ -646,11 +653,19 @@ unsafe extern "C" fn handle_button(userdata: *mut c_void, data: *mut c_void) {
 unsafe extern "C" fn handle_axis(userdata: *mut c_void, data: *mut c_void) {
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_pointer_axis_event);
+    // A touchpad's scrolling, times `oxin.touchpad.scroll_factor`.
+    let mut delta = e.delta;
+    if let Some(factor) = (*p).pad_settings.scroll_factor {
+        let device: *mut wlr::wlr_input_device = &mut (*e.pointer).base;
+        if (*p).pads.iter().any(|&(d, _)| d == device) {
+            delta *= factor;
+        }
+    }
     wlr::wlr_seat_pointer_notify_axis(
         (*p).seat,
         e.time_msec,
         e.orientation,
-        e.delta,
+        delta,
         e.delta_discrete,
         e.source,
         e.relative_direction,
@@ -709,10 +724,47 @@ unsafe extern "C" fn handle_request_set_shape(userdata: *mut c_void, data: *mut 
     }
 }
 
-/// Start using a pointer device (mouse, touchpad).
+/// Start using a pointer device (mouse, touchpad). A touchpad gets
+/// `oxin.touchpad` first.
 pub(crate) unsafe fn add_pointer(cursor: *mut wlr::wlr_cursor, device: *mut wlr::wlr_input_device) {
+    let p = pointer(cursor);
+    let dev = crate::libinput::touchpad(device);
+    if dev.is_null() {
+        eprintln!("0xin: pointer attached");
+    } else {
+        crate::libinput::apply(device, dev, &(*p).pad_settings);
+        (*p).pads.push((device, dev));
+        let pad = Box::into_raw(Box::new((p, device)));
+        wl::listen_once(
+            &mut (*device).events.destroy,
+            handle_pad_destroy,
+            pad as *mut c_void,
+        );
+        eprintln!("0xin: touchpad attached: {}", crate::libinput::name(device));
+    }
     wlr::wlr_cursor_attach_input_device(cursor, device);
-    eprintln!("0xin: pointer attached");
+}
+
+/// A touchpad is gone (unplugged, or the session ending).
+unsafe extern "C" fn handle_pad_destroy(userdata: *mut c_void, _data: *mut c_void) {
+    let (p, device) = *Box::from_raw(userdata as *mut (*mut Pointer, *mut wlr::wlr_input_device));
+    (*p).pads.retain(|&(d, _)| d != device);
+}
+
+/// `oxin.touchpad`, at startup and on a reload: on every touchpad plugged
+/// in, when it changed, and on those plugged in later.
+pub(crate) unsafe fn set_touchpad(
+    cursor: *mut wlr::wlr_cursor,
+    settings: &crate::config::Touchpad,
+) {
+    let p = pointer(cursor);
+    if (*p).pad_settings == *settings {
+        return;
+    }
+    (*p).pad_settings = settings.clone();
+    for &(device, dev) in &(*p).pads {
+        crate::libinput::apply(device, dev, settings);
+    }
 }
 
 #[cfg(test)]

@@ -98,7 +98,8 @@ thread of its own and hands back through a socket the event loop watches,
 and the border corners `src/border.rs` draws);
 `src/seat.rs` the keyboards and the clipboard; `src/cursor.rs`,
 `src/touchpad.rs` and `src/touch.rs` pointer, touchpad and touchscreen
-input, gestures included.
+input, gestures included; `src/libinput.rs` what a touchpad is set to
+(`oxin.touchpad`).
 
 ## Where this shows up in the tree
 
@@ -114,6 +115,7 @@ input, gestures included.
 | `src/monitors.rs`        | Where monitors sit (`monitor_layout`: right or above), and moving what is on one along with it |
 | `src/output.rs`, `input.rs`, `toplevel.rs`, `layer_shell.rs`, `keybindings.rs`, … | Per-concern policy modules, and one per protocol (`session_lock.rs`, `text_input.rs`, `decoration.rs`, …) |
 | `src/seat.rs`, `cursor.rs`, `touchpad.rs`, `touch.rs`, `dnd.rs` | Keyboards, pointer, touchpad and touchscreen input, gestures and drag-and-drop included |
+| `src/libinput.rs`        | Touchpad settings (`oxin.touchpad`): tapping, scrolling, clicking, speed, through libinput |
 | `src/wl.rs`              | Listening to wlroots signals; event-loop fd and timer sources       |
 | `src/later.rs`           | Work a handler leaves for once the current event is done            |
 | `src/anim.rs`            | Animations: the clock, windows gliding, opening and closing, workspaces sliding; the springs, finger tracking, the clock, and how each open and close style (fade, rain, crt, ember, dissolve) looks come from [kine](https://github.com/sn3rt/kine), the animation crate 0xin shares with forn and krax |

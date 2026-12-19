@@ -704,6 +704,59 @@ mod settings {
     }
 
     #[test]
+    fn touchpad_settings_are_each_touchpads_own_until_set() {
+        use crate::config::Touchpad;
+        let cfg = load("").expect("loads");
+        assert_eq!(
+            cfg.touchpad,
+            Touchpad::default(),
+            "nothing set: libinput's defaults"
+        );
+        let cfg = load(
+            r#"
+                assert(next(oxin.touchpad) == nil)
+                oxin.touchpad = { tap = true, disable_while_typing = false, speed = 0.3 }
+                assert(oxin.touchpad.disable_while_typing == false)
+                assert(oxin.touchpad.speed == 0.3)
+                oxin.touchpad = { natural_scroll = true, click_method = "clickfinger" }
+                assert(oxin.touchpad.click_method == "clickfinger")
+            "#,
+        )
+        .expect("loads");
+        assert_eq!(
+            cfg.touchpad,
+            Touchpad {
+                tap: Some(true),
+                disable_while_typing: Some(false),
+                speed: Some(0.3),
+                natural_scroll: Some(true),
+                click_method: Some("clickfinger"),
+                ..Touchpad::default()
+            },
+            "a second table keeps what the first set"
+        );
+        for (config, says) in [
+            (
+                r#"oxin.touchpad = { tap = "yes" }"#,
+                "oxin.touchpad.tap: expected true or false",
+            ),
+            (
+                r#"oxin.touchpad = { scroll_method = "circle" }"#,
+                r#"expected "two_finger", "edge" or "none", got "circle""#,
+            ),
+            (r#"oxin.touchpad = { speed = 2 }"#, "between -1.0"),
+            (r#"oxin.touchpad = { scroll_factor = 0 }"#, "above 0"),
+            (
+                r#"oxin.touchpad = { dwt = false }"#,
+                r#"no "dwt"; it takes tap"#,
+            ),
+        ] {
+            let err = load(config).expect_err(config);
+            assert!(err.contains(says), "{config}: {err}");
+        }
+    }
+
+    #[test]
     fn remote_desktop_switches_are_booleans_with_safe_defaults() {
         let cfg = load("").expect("loads");
         assert!(

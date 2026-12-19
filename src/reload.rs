@@ -119,6 +119,7 @@ unsafe fn apply(server: &mut Server, old: &Config) {
     output::apply_config(server);
 
     crate::cursor::set_focus_follows_mouse(server.cursor, server.config.focus_follows_mouse);
+    crate::cursor::set_touchpad(server.cursor, &server.config.touchpad);
     crate::cursor::set_theme(
         server.cursor,
         server.config.cursor_theme.as_deref(),

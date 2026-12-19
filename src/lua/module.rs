@@ -20,7 +20,8 @@ use luna::{Callback, CallbackReturn, Context, Error, Execution, IntoValue, Table
 
 use crate::config::names::{mod_name, parse_mods};
 use crate::config::{
-    AnimStyle, Animations, Config, Direction, MonitorLayout, TileDrag, DRAWN_STYLES, MOD_LOGO,
+    AnimStyle, Animations, Config, Direction, MonitorLayout, TileDrag, Touchpad, DRAWN_STYLES,
+    MOD_LOGO,
 };
 
 use super::host::with_setting_target;
@@ -50,6 +51,7 @@ const SETTINGS: &[&str] = &[
     "gesture_handle",
     "keyboard",
     "cursor",
+    "touchpad",
     "shortcuts_inhibit",
     "virtual_keyboard_binds",
 ];
@@ -210,6 +212,42 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
         cursor.set(ctx, "size", i64::from(size))?;
     }
     oxin.set_raw(&ctx, "cursor".into_value(ctx), cursor.into_value(ctx))?;
+    // Only what the config set: the rest is each touchpad's own default.
+    let tp = &cfg.touchpad;
+    let touchpad = Table::new(&ctx);
+    for (name, on) in [
+        ("tap", tp.tap),
+        ("drag", tp.drag),
+        ("drag_lock", tp.drag_lock),
+        ("disable_while_typing", tp.disable_while_typing),
+        (
+            "disable_while_trackpointing",
+            tp.disable_while_trackpointing,
+        ),
+        ("natural_scroll", tp.natural_scroll),
+        ("middle_emulation", tp.middle_emulation),
+        ("left_handed", tp.left_handed),
+    ] {
+        if let Some(on) = on {
+            touchpad.set(ctx, name, on)?;
+        }
+    }
+    for (name, choice) in [
+        ("tap_button_map", tp.tap_button_map),
+        ("scroll_method", tp.scroll_method),
+        ("click_method", tp.click_method),
+        ("accel_profile", tp.accel_profile),
+    ] {
+        if let Some(choice) = choice {
+            touchpad.set(ctx, name, choice)?;
+        }
+    }
+    for (name, n) in [("speed", tp.speed), ("scroll_factor", tp.scroll_factor)] {
+        if let Some(n) = n {
+            touchpad.set(ctx, name, n)?;
+        }
+    }
+    oxin.set_raw(&ctx, "touchpad".into_value(ctx), touchpad.into_value(ctx))?;
     for (name, on) in [
         ("shortcuts_inhibit", cfg.shortcuts_inhibit),
         ("virtual_keyboard_binds", cfg.virtual_keyboard_binds),
@@ -405,6 +443,59 @@ fn apply<'gc>(
                     other => {
                         return Err(format!(
                             "oxin.cursor has no {other:?}; it takes theme and size"
+                        ))
+                    }
+                }
+            }
+        }
+        "touchpad" => {
+            let t = want_table(name, value)?;
+            // A partial table is fine, as for oxin.keyboard.
+            let tp = &mut cfg.touchpad;
+            for (k, v) in t.iter(ctx) {
+                let k = want_string("touchpad", k)?;
+                let key = format!("touchpad.{k}");
+                let on = || want_boolean(&key, v).map(Some);
+                let choice = |from| want_choice(&key, v, from).map(Some);
+                match k.as_str() {
+                    "tap" => tp.tap = on()?,
+                    "tap_button_map" => tp.tap_button_map = choice(Touchpad::TAP_BUTTON_MAPS)?,
+                    "drag" => tp.drag = on()?,
+                    "drag_lock" => tp.drag_lock = on()?,
+                    "disable_while_typing" => tp.disable_while_typing = on()?,
+                    "disable_while_trackpointing" => tp.disable_while_trackpointing = on()?,
+                    "natural_scroll" => tp.natural_scroll = on()?,
+                    "scroll_method" => tp.scroll_method = choice(Touchpad::SCROLL_METHODS)?,
+                    "scroll_factor" => {
+                        let f = want_number(&key, v)?;
+                        if !(f > 0.0 && f <= 10.0) {
+                            return Err(
+                                "oxin.touchpad.scroll_factor: must be above 0 and at most 10"
+                                    .into(),
+                            );
+                        }
+                        tp.scroll_factor = Some(f);
+                    }
+                    "click_method" => tp.click_method = choice(Touchpad::CLICK_METHODS)?,
+                    "middle_emulation" => tp.middle_emulation = on()?,
+                    "speed" => {
+                        let s = want_number(&key, v)?;
+                        if !(-1.0..=1.0).contains(&s) {
+                            return Err("oxin.touchpad.speed: must be between -1.0 (slowest) \
+                                        and 1.0 (fastest)"
+                                .into());
+                        }
+                        tp.speed = Some(s);
+                    }
+                    "accel_profile" => tp.accel_profile = choice(Touchpad::ACCEL_PROFILES)?,
+                    "left_handed" => tp.left_handed = on()?,
+                    other => {
+                        return Err(format!(
+                            "oxin.touchpad has no {other:?}; it takes tap, tap_button_map, \
+                             drag, drag_lock, disable_while_typing, \
+                             disable_while_trackpointing, natural_scroll, scroll_method, \
+                             scroll_factor, click_method, middle_emulation, speed, \
+                             accel_profile and left_handed"
                         ))
                     }
                 }
@@ -695,6 +786,23 @@ fn side_name(side: Direction) -> &'static str {
         Direction::Up => "top",
         Direction::Down => "bottom",
     }
+}
+
+/// One of `choices`, as the very string from that list.
+fn want_choice(
+    name: &str,
+    value: Value<'_>,
+    choices: &[&'static str],
+) -> Result<&'static str, String> {
+    let s = want_string(name, value)?;
+    choices.iter().copied().find(|&c| c == s).ok_or_else(|| {
+        let quoted: Vec<String> = choices.iter().map(|c| format!("{c:?}")).collect();
+        let (last, rest) = quoted.split_last().expect("choices are never empty");
+        format!(
+            "oxin.{name}: expected {} or {last}, got {s:?}",
+            rest.join(", ")
+        )
+    })
 }
 
 fn want_number(name: &str, value: Value<'_>) -> Result<f64, String> {

@@ -61,3 +61,4 @@
 #include <wlr/types/wlr_damage_ring.h> // wlr_damage_ring_rotate_buffer
 #include <wlr/version.h>             // WLR_VERSION_STR
 #include <wlr/xwayland.h>            // X11 apps (src/xwayland.rs)
+#include <wlr/backend/libinput.h>    // touchpad settings (src/libinput.rs)

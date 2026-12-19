@@ -41,6 +41,25 @@ oxin.cursor_follows_focus = true        -- false: focus keys leave the pointer w
 -- The cursor theme and size, for 0xin's cursors and the apps it starts
 -- (XCURSOR_THEME/XCURSOR_SIZE). Unset: what the session sets, else Adwaita, 24.
 -- oxin.cursor = { theme = "Bibata-Modern-Classic", size = 24 }
+-- Touchpads, as libinput offers it. Each setting left out is the touchpad's
+-- own default: tapping is off on most, and a laptop's touchpad stops while
+-- keys are typed or held (bad for WASD games: disable_while_typing = false).
+-- oxin.touchpad = {
+--     tap = true,                   -- tap to click: 1 finger left, 2 right, 3 middle
+--     tap_button_map = "lrm",       -- or "lmr": 2 fingers middle, 3 right
+--     drag = true,                  -- tap, then touch again and move: a drag
+--     drag_lock = false,            -- a tap-drag goes on a moment after lifting
+--     disable_while_typing = true,
+--     disable_while_trackpointing = true,
+--     natural_scroll = false,       -- true: content follows the fingers
+--     scroll_method = "two_finger", -- or "edge", "none"
+--     scroll_factor = 1.0,          -- scrolling distance times this
+--     click_method = "button_areas", -- or "clickfinger": 2 fingers down is right
+--     middle_emulation = false,     -- left and right together: middle
+--     speed = 0.0,                  -- -1.0 slowest to 1.0 fastest
+--     accel_profile = "adaptive",   -- or "flat": no acceleration
+--     left_handed = false,
+-- }
 -- Mod+drag a tiled window near another's edge to put it on that side, or into
 -- its middle to trade places with it.
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }

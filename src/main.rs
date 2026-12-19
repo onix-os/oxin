@@ -33,6 +33,7 @@ mod keybindings;
 mod later;
 mod layer_shell;
 mod layout;
+mod libinput;
 mod lua;
 mod monitors;
 mod output;
@@ -355,6 +356,7 @@ fn main() {
         // gesture, double_tap).
         cursor::connect(cursor, server_ptr as *mut Server);
         cursor::set_focus_follows_mouse(cursor, server.config.focus_follows_mouse);
+        cursor::set_touchpad(cursor, &server.config.touchpad);
         // Before anything is started, so apps get the same cursor theme.
         cursor::set_theme(
             cursor,

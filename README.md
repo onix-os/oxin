@@ -40,7 +40,8 @@ automatically to fill the screen instead of floating and overlapping.
 - **Pointer + cursor** with click-to-focus, or focus-follows-mouse
   (`oxin.focus_follows_mouse = true`). Apps ask for their cursor by name
   (`cursor-shape-v1`), drawn from one theme for all, Adwaita unless you pick another
-  (`oxin.cursor`).
+  (`oxin.cursor`). Touchpads tap, scroll, click and move as you set them
+  (`oxin.touchpad`).
 - **Drag and drop** between and within apps (`wl_data_device`): a browser tab along its
   tab bar or out into a window of its own, a file onto another app, with the app's icon
   under the pointer.
@@ -280,6 +281,7 @@ oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets
 oxin.cursor_follows_focus   = true   -- false: focus keys leave the pointer where it is
 oxin.xwayland               = true   -- false: no X11 apps (takes a restart)
 oxin.cursor = { theme = "Adwaita", size = 24 }  -- unset: XCURSOR_THEME/SIZE, else these
+oxin.touchpad = { tap = true, natural_scroll = true, disable_while_typing = false }  -- unset: libinput's
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
 oxin.animations = { layout = 200, open = 360, close = 380, workspace = 250,  -- ms; 0 or false: off
@@ -544,6 +546,36 @@ pointer stays on the monitor it was on. The event stream sends
 `monitorlayout>>right` or `monitorlayout>>above`. A switch lasts until the next
 switch, or until a reload changes `oxin.monitor_layout` itself; a reload that
 leaves the setting alone (a theme script's, say) keeps the monitors where they are.
+
+### Touchpad
+
+`oxin.touchpad` sets how touchpads behave, through libinput, on every touchpad
+plugged in, and again on a reload. Each setting you leave out is the touchpad's own
+default, which libinput picks for it; taking a line out puts that back.
+
+```lua
+oxin.touchpad = {
+    tap = true,                    -- tap to click: 1 finger left, 2 right, 3 middle
+    tap_button_map = "lrm",        -- or "lmr": 2 fingers middle, 3 right
+    drag = true,                   -- tap, then touch again and move: a drag
+    drag_lock = false,             -- a tap-drag goes on a moment after lifting
+    disable_while_typing = false,  -- a laptop's touchpad stops while keys are down
+    disable_while_trackpointing = true,
+    natural_scroll = true,         -- content follows the fingers
+    scroll_method = "two_finger",  -- or "edge", "none"
+    scroll_factor = 1.0,           -- scrolling distance times this
+    click_method = "clickfinger",  -- or "button_areas": where on the pad you press
+    middle_emulation = false,      -- left and right together: middle
+    speed = 0.0,                   -- -1.0 slowest to 1.0 fastest
+    accel_profile = "adaptive",    -- or "flat"
+    left_handed = false,
+}
+```
+
+libinput stops a laptop's own touchpad while keys are typed, and for as long as one is
+held: in a game, holding WASD freezes the pad. `disable_while_typing = false` lets it
+move. A setting a touchpad can't take (edge scrolling on a pad without edges) is
+named in the log and skipped. Mice keep libinput's defaults.
 
 ### Gestures
 

@@ -377,6 +377,51 @@ impl Default for Animations {
 }
 
 /// Parsed compositor configuration.
+/// `oxin.touchpad`: how touchpads behave, as libinput offers it
+/// (`crate::libinput`). Each setting left unset (None) is the touchpad's own
+/// default, which libinput picks per device: tapping is off on most, and
+/// disable-while-typing on for a laptop's own touchpad.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Touchpad {
+    /// Tap to click: one finger left, two right, three middle.
+    pub tap: Option<bool>,
+    /// What two and three fingers tap: "lrm" (right, middle) or "lmr".
+    pub tap_button_map: Option<&'static str>,
+    /// Tap, then touch again and move: a drag.
+    pub drag: Option<bool>,
+    /// A tap-drag carries on a moment after the finger lifts, to go on with
+    /// it.
+    pub drag_lock: Option<bool>,
+    /// The touchpad stops while keys are typed (or held).
+    pub disable_while_typing: Option<bool>,
+    /// The touchpad stops while a trackpoint is used.
+    pub disable_while_trackpointing: Option<bool>,
+    /// Content follows the fingers, as on a phone.
+    pub natural_scroll: Option<bool>,
+    /// How it scrolls (`SCROLL_METHODS`).
+    pub scroll_method: Option<&'static str>,
+    /// Scrolling distance times this; 1 as it comes.
+    pub scroll_factor: Option<f64>,
+    /// How a physical click picks its button (`CLICK_METHODS`): by where on
+    /// the pad it is, or by how many fingers are down.
+    pub click_method: Option<&'static str>,
+    /// Left and right clicked together are a middle click.
+    pub middle_emulation: Option<bool>,
+    /// Pointer speed, -1 slowest to 1 fastest.
+    pub speed: Option<f64>,
+    /// Pointer acceleration (`ACCEL_PROFILES`).
+    pub accel_profile: Option<&'static str>,
+    /// Buttons swapped, for the left hand.
+    pub left_handed: Option<bool>,
+}
+
+impl Touchpad {
+    pub const TAP_BUTTON_MAPS: &'static [&'static str] = &["lrm", "lmr"];
+    pub const SCROLL_METHODS: &'static [&'static str] = &["two_finger", "edge", "none"];
+    pub const CLICK_METHODS: &'static [&'static str] = &["button_areas", "clickfinger", "none"];
+    pub const ACCEL_PROFILES: &'static [&'static str] = &["adaptive", "flat"];
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Config {
     /// The primary modifier (`$mod` / `MOD` in binds); Super by default.
@@ -454,6 +499,9 @@ pub struct Config {
     /// (`cursor::set_theme`).
     pub cursor_theme: Option<String>,
     pub cursor_size: Option<u32>,
+    /// `oxin.touchpad`: how touchpads tap, scroll, click and move
+    /// (`crate::libinput`).
+    pub touchpad: Touchpad,
     pub tile_drag: TileDrag,
     /// Whether Mod+right-drag on a tiled window moves its edges with the
     /// mouse (`oxin.tile_resize`). Off, the click reaches the app.
@@ -495,6 +543,7 @@ impl Default for Config {
             xwayland: true,
             cursor_theme: None,
             cursor_size: None,
+            touchpad: Touchpad::default(),
             tile_drag: TileDrag::default(),
             tile_resize: true,
             animations: Animations::default(),

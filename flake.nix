@@ -85,8 +85,8 @@
           # its `pkgdatadir` variable. libglvnd provides the `egl` and `glesv2` .pc files;
           # libdrm and pixman are in wlroots' `Requires.private`, and its headers include
           # <pixman.h>. The rest of what 0xin links (libseat, libgbm,
-          # libinput, libdisplay-info, …) is pulled in by wlroots and needs no entry —
-          # see `ldd` on a built binary.
+          # libdisplay-info, …) is pulled in by wlroots and needs no entry — see `ldd`
+          # on a built binary.
           buildInputs = [
             pkgs.wlroots_0_19
             pkgs.wayland
@@ -95,6 +95,8 @@
             pkgs.libglvnd
             pkgs.libdrm
             pkgs.pixman
+            # Touchpad settings (src/libinput.rs) call libinput directly.
+            pkgs.libinput
             # Headers <wlr/xwayland.h> includes. The Xwayland binary itself is
             # wlroots' own runtime dependency, its path built in.
             pkgs.libxcb

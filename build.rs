@@ -42,6 +42,10 @@ fn main() {
     let egl = pkg_config::Config::new()
         .probe("egl")
         .expect("egl not found via pkg-config");
+    // Touchpad settings (src/libinput.rs): libinput's own config calls.
+    let libinput = pkg_config::Config::new()
+        .probe("libinput")
+        .expect("libinput not found via pkg-config");
     // X11 apps (src/xwayland.rs): wlroots' <wlr/xwayland.h> includes xcb's
     // headers, for types in its structs. Headers only, for the same
     // `Requires.private` reason as pixman: 0xin calls no xcb function, so
@@ -150,6 +154,7 @@ fn main() {
         .chain(pixman.include_paths.iter())
         .chain(glesv2.include_paths.iter())
         .chain(egl.include_paths.iter())
+        .chain(libinput.include_paths.iter())
         .chain(xcb.iter().flat_map(|l| l.include_paths.iter()))
         .cloned()
         .collect();
@@ -158,10 +163,12 @@ fn main() {
     // Named again, after everything else: strict `--as-needed` linkers
     // (Alpine/musl, NixOS' cc wrapper) have dropped pkg-config's earlier
     // flags for libraries 0xin calls directly: xkbcommon (keymaps), GLESv2
-    // (the renderer, src/render) and pixman (damage regions).
+    // (the renderer, src/render), pixman (damage regions) and libinput
+    // (touchpad settings).
     println!("cargo:rustc-link-lib=xkbcommon");
     println!("cargo:rustc-link-lib=GLESv2");
     println!("cargo:rustc-link-lib=pixman-1");
+    println!("cargo:rustc-link-lib=input");
 
     // 3. Generate Rust bindings for wlroots, libwayland and xkbcommon, and
     //    the few libc pieces Rust needs.
@@ -179,6 +186,8 @@ fn main() {
         .allowlist_function("wlr_.*|wl_.*|xkb_.*|pixman_region32_.*")
         .allowlist_type("wlr_.*|wl_.*|xkb_.*")
         .allowlist_var("WLR_.*|WL_.*|XKB_.*")
+        // libinput's device settings (src/libinput.rs).
+        .allowlist_function("libinput_device_config_.*")
         // The libc pieces 0xin needs, from the system headers so glibc and
         // musl each get their own layout: signals for spawning (see
         // keybindings::reset_child_signals), inotify for config reload, the
