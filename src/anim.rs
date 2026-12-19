@@ -39,7 +39,10 @@
 //! sideways by its workspace's `shift` on top of where it is drawn, and our
 //! renderer cuts them to the output's box so neither shows on the output
 //! next to it. wlroots can't cut them, so while it draws the switch is
-//! instant. A touchpad swipe holds a slide part-way, at wherever the fingers
+//! instant. Our renderer cuts a window that opens, closes or glides to its
+//! output's box as well (`bounds`): a dissolve lifting off the top of an
+//! output, or a window gliding over to another, shows on that output
+//! alone, not on the one next to it. A touchpad swipe holds a slide part-way, at wherever the fingers
 //! are (`hold_start`, `hold_move`), until they lift.
 
 use std::os::raw::c_void;
@@ -214,6 +217,8 @@ pub(crate) struct Closing {
     round: bool,
     timer: Timer,
     look: Look,
+    /// The box of the output it closed on, which it is cut to (`bounds`).
+    bounds: Option<Rect>,
 }
 
 /// What a copied buffer's `node.data` points at when it shows one of the
@@ -231,14 +236,23 @@ pub(crate) unsafe fn is_own_surface_copy(sb: *mut wlr::wlr_scene_buffer) -> bool
 }
 
 /// The closing windows, for the renderer: each copy's tree, box size,
-/// whether it is rounded, and look.
+/// whether it is rounded, look, and the box it is cut to.
+#[allow(clippy::type_complexity)]
 pub(crate) fn closing(
     server: &Server,
-) -> impl Iterator<Item = (*mut wlr::wlr_scene_tree, (i32, i32), bool, Look)> + '_ {
+) -> impl Iterator<
+    Item = (
+        *mut wlr::wlr_scene_tree,
+        (i32, i32),
+        bool,
+        Look,
+        Option<Rect>,
+    ),
+> + '_ {
     server
         .closing
         .iter()
-        .map(|c| (c.tree, c.size, c.round, c.look))
+        .map(|c| (c.tree, c.size, c.round, c.look, c.bounds))
 }
 
 /// A copy is only drawn: the pointer goes through it to what is below.
@@ -387,6 +401,7 @@ pub(crate) unsafe fn close(server: &mut Server, tl: *mut Toplevel) {
         round,
         timer,
         look: look_at(&timer, timer.line.start),
+        bounds: output_box_at(server, target(tl)),
     });
     redraw_all(server);
 }
@@ -631,12 +646,44 @@ pub(crate) unsafe fn end_slides(server: &mut Server) {
 
 /// The box the windows of a sliding workspace are cut to, if `tl`'s is
 /// one, for the renderer.
-pub(crate) unsafe fn slide_bounds(server: &Server, tl: *mut Toplevel) -> Option<Rect> {
+unsafe fn slide_bounds(server: &Server, tl: *mut Toplevel) -> Option<Rect> {
     server
         .slides
         .iter()
         .find(|s| on(server, s.from, tl) || on(server, s.to, tl))
         .map(|s| s.bounds)
+}
+
+/// The box `tl` is cut to, for the renderer: while its workspace slides,
+/// that output's; while it opens or glides, that of the output under the
+/// middle of where it is going. So an effect that reaches past the edge
+/// (a dissolve lifting off the top), or a window gliding over from another
+/// output, shows on that output alone. None when it is drawn as it is: a
+/// window resting across two outputs shows on both.
+pub(crate) unsafe fn bounds(server: &Server, tl: *mut Toplevel) -> Option<Rect> {
+    if let Some(b) = slide_bounds(server, tl) {
+        return Some(b);
+    }
+    let a = &(*tl).anim;
+    if a.moving.is_none() && a.look.is_none() {
+        return None;
+    }
+    output_box_at(server, target(tl))
+}
+
+/// The box, in layout coordinates, of the output under the middle of `r`.
+fn output_box_at(server: &Server, r: Rect) -> Option<Rect> {
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    server
+        .outputs
+        .iter()
+        .find(|o| x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h)
+        .map(|o| Rect {
+            x: o.x,
+            y: o.y,
+            w: o.w,
+            h: o.h,
+        })
 }
 
 /// Whether `tl` is on workspace `id`.

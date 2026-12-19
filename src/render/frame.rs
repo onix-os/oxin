@@ -128,7 +128,8 @@ impl OutputGeom {
 /// root surface (null for a closing window's copy), its own box size, the
 /// size it is drawn at (another while it glides, `crate::anim`), whether its
 /// corners are rounded, how it looks while it opens or closes, and the box
-/// it is cut to while its workspace slides (layout coordinates).
+/// it is cut to while it does any of that, or its workspace slides (layout
+/// coordinates, `anim::bounds`).
 struct WindowDraw {
     surface: *mut wlr::wlr_surface,
     size: (i32, i32),
@@ -271,7 +272,7 @@ unsafe fn windows(server: &Server, geom: &OutputGeom, burns: bool) -> (Windows, 
             let drawn = crate::anim::drawn_size(tl).unwrap_or(size);
             let round = rounding && !(*tl).fullscreen;
             let look = crate::anim::look(tl);
-            let bound = crate::anim::slide_bounds(server, tl);
+            let bound = crate::anim::bounds(server, tl);
             if !round && drawn == size && look.is_none() && bound.is_none() {
                 continue;
             }
@@ -291,7 +292,7 @@ unsafe fn windows(server: &Server, geom: &OutputGeom, burns: bool) -> (Windows, 
             );
         }
     }
-    for (tree, size, round, look) in crate::anim::closing(server) {
+    for (tree, size, round, look, bound) in crate::anim::closing(server) {
         let (look, capture) = captured(look, burns);
         windows.insert(
             tree as usize,
@@ -301,7 +302,7 @@ unsafe fn windows(server: &Server, geom: &OutputGeom, burns: bool) -> (Windows, 
                 drawn: size,
                 round,
                 look,
-                bound: None,
+                bound,
                 rain: rain(server, geom, tree, size, look, &mut rains),
                 capture,
             },
