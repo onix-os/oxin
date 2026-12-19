@@ -5,16 +5,18 @@
 //! change. What this replaces is the drawing: the scene is walked into a list
 //! of items, hidden parts are culled top-down (as Hyprland's render pass
 //! does), and the rest is drawn with our own shaders straight into the
-//! output's buffer — no intermediate framebuffer.
+//! output's buffer — no intermediate framebuffer, but for a window that
+//! burns or dissolves as it opens or closes: that one is drawn whole into a
+//! texture of its own first (`Capture`), and from there onto the output.
 
 use std::collections::HashMap;
 use std::mem::{offset_of, MaybeUninit};
 use std::ptr;
 
-use super::geom::{box_transform, scale_box, scale_box_inner, Rect, Region, Transform};
+use super::geom::{box_transform, scale_box, scale_box_inner, Mat3, Rect, Region, Transform};
 use super::gl::{self, GlTexture, GlyphQuad, Rounding, TextureDraw, Tone};
 
-use crate::anim::Look;
+use crate::anim::{Effect, Look};
 use crate::state::Server;
 use crate::wlr;
 
@@ -24,7 +26,43 @@ enum Kind {
     Texture(TextureDraw),
     /// The rain over a window: `Rains[i].quads`.
     Glyphs(usize),
+    /// A window drawn into a texture of its own, then onto the output.
+    Capture(Box<Capture>),
 }
+
+/// A window drawn whole into a texture of its own (`gl::Captures`), then
+/// from there onto the output as its effect says (`Look::effect`).
+struct Capture {
+    /// Its texture's key, with the output's: the window's scene tree.
+    tree: usize,
+    /// The texture's size.
+    size: (i32, i32),
+    /// What is drawn into it, culled, in its pixels: the window with its
+    /// border, upright, at the output's scale.
+    items: Vec<Item>,
+    effect: Effected,
+}
+
+/// How a captured window goes onto the output, in buffer pixels:
+enum Effected {
+    /// burning, onto `dst` (`gl::draw_ember`, which `burn` and `drift` are
+    /// for);
+    Burn {
+        dst: Rect,
+        burn: [f32; 4],
+        drift: [f32; 3],
+    },
+    /// in pieces from its texture, the cells still in place among them,
+    /// then glyphs and tints over them (`quads`, from the rain's glyphs).
+    Lift {
+        pieces: Vec<GlyphQuad>,
+        quads: Vec<GlyphQuad>,
+    },
+}
+
+/// The room above a window that dissolves for its cells to rise into
+/// (logical pixels): six of them.
+const LIFT_ROOM: i32 = 6 * kine::effects::rain::CELL_H;
 
 struct Item {
     kind: Kind,
@@ -100,6 +138,9 @@ struct WindowDraw {
     bound: Option<crate::anim::Rect>,
     /// Its rain, if it is raining: an index into `Rains`.
     rain: Option<usize>,
+    /// What is done to it once drawn into a texture of its own, if it is
+    /// (`look` is then plain: it goes into that texture as it is).
+    capture: Option<Effect>,
 }
 
 /// Those windows, keyed by scene tree (whose position is the box's
@@ -164,6 +205,40 @@ impl WindowCtx {
     }
 }
 
+/// The context the walk carries into window `w`'s tree, which is at `x`,
+/// `y` in the layout, for the output `geom` maps to.
+fn window_ctx(w: &WindowDraw, (x, y): (i32, i32), geom: &OutputGeom) -> WindowCtx {
+    WindowCtx {
+        surface: w.surface,
+        origin: (x, y),
+        logical: Rect::new(x - geom.ox, y - geom.oy, w.drawn.0, w.drawn.1),
+        stretch: (w.drawn != w.size).then(|| {
+            (
+                f64::from(w.drawn.0) / f64::from(w.size.0),
+                f64::from(w.drawn.1) / f64::from(w.size.1),
+            )
+        }),
+        round: w.round,
+        look: w.look,
+        bound: w
+            .bound
+            .map(|b| geom.to_buffer(&Rect::new(b.x - geom.ox, b.y - geom.oy, b.w, b.h))),
+        rain: w.rain,
+    }
+}
+
+/// Whether a window that looks like `look` is drawn into a texture of its
+/// own for its effect (`Look::effect`), and how it looks in there: as it
+/// is. One that would burn where the GPU can't (`burns`) fades instead, as
+/// the rest of its look has it.
+fn captured(look: Look, burns: bool) -> (Look, Option<Effect>) {
+    match look.effect {
+        Some(Effect::Burn { .. }) if !burns => (look, None),
+        Some(effect) => (PLAIN, Some(effect)),
+        None => (look, None),
+    }
+}
+
 /// Premultiplied `color` at `look`'s brightness: as the texture shader has
 /// it (`gl::TEX_FRAG`), but for a solid colour, which has no scanlines.
 fn toned(color: [f32; 4], look: &Look) -> [f32; 4] {
@@ -179,11 +254,12 @@ fn toned(color: [f32; 4], look: &Look) -> [f32; 4] {
 }
 
 /// The windows this frame rounds (tiled and floating ones, not fullscreen),
-/// stretches (gliding ones), fades and scales or rains on (opening and
-/// closing ones), with a size known, and the rain over those raining.
-/// Rounding and stretching are for the window's own surfaces: popups,
-/// layers and borders are other scene nodes and never are.
-unsafe fn windows(server: &Server, geom: &OutputGeom) -> (Windows, Rains) {
+/// stretches (gliding ones), fades and scales, rains on, burns or
+/// dissolves (opening and closing ones), with a size known, and the rain
+/// over those raining. Rounding and stretching are for the window's own
+/// surfaces: popups, layers and borders are other scene nodes and never
+/// are. `burns`: whether the GPU can burn windows (`captured`).
+unsafe fn windows(server: &Server, geom: &OutputGeom, burns: bool) -> (Windows, Rains) {
     let mut windows = HashMap::new();
     let mut rains = Vec::new();
     let rounding = server.config.corner_radius > 0;
@@ -199,7 +275,7 @@ unsafe fn windows(server: &Server, geom: &OutputGeom) -> (Windows, Rains) {
             if !round && drawn == size && look.is_none() && bound.is_none() {
                 continue;
             }
-            let look = look.unwrap_or(PLAIN);
+            let (look, capture) = captured(look.unwrap_or(PLAIN), burns);
             windows.insert(
                 (*tl).scene_tree as usize,
                 WindowDraw {
@@ -210,11 +286,13 @@ unsafe fn windows(server: &Server, geom: &OutputGeom) -> (Windows, Rains) {
                     look,
                     bound,
                     rain: rain(server, geom, (*tl).scene_tree, drawn, look, &mut rains),
+                    capture,
                 },
             );
         }
     }
     for (tree, size, round, look) in crate::anim::closing(server) {
+        let (look, capture) = captured(look, burns);
         windows.insert(
             tree as usize,
             WindowDraw {
@@ -225,6 +303,7 @@ unsafe fn windows(server: &Server, geom: &OutputGeom) -> (Windows, Rains) {
                 look,
                 bound: None,
                 rain: rain(server, geom, tree, size, look, &mut rains),
+                capture,
             },
         );
     }
@@ -260,16 +339,8 @@ unsafe fn rain(
             .map(to_buffer)
             .collect(),
     );
-    let colors: Vec<[f32; 3]> = if server.config.rain_colors.is_empty() {
-        vec![server.config.border_color_focused]
-    } else {
-        server.config.rain_colors.clone()
-    }
-    .into_iter()
-    .map(|(r, g, b)| [r, g, b])
-    .collect();
     let quads = rain
-        .pixel_quads(size.0, size.1, CELL_W, CELL_H, &colors)
+        .pixel_quads(size.0, size.1, CELL_W, CELL_H, &rain_colors(server))
         .into_iter()
         .map(|q| GlyphQuad {
             dst: to_buffer(q.rect),
@@ -279,6 +350,87 @@ unsafe fn rain(
         .collect();
     rains.push(RainDraw { mask, quads });
     Some(rains.len() - 1)
+}
+
+/// The rain's colours (`oxin.rain_colors`), or else the focused border's;
+/// a dissolve is tinted the first.
+fn rain_colors(server: &Server) -> Vec<[f32; 3]> {
+    if server.config.rain_colors.is_empty() {
+        vec![server.config.border_color_focused]
+    } else {
+        server.config.rain_colors.clone()
+    }
+    .into_iter()
+    .map(|(r, g, b)| [r, g, b])
+    .collect()
+}
+
+/// Where a window dissolving `t` of the way (`Effect::Lift`) goes on the
+/// output `geom` maps to, `logical` being its box with its border
+/// (output-relative): the cells still in place and those lifting off, from
+/// its texture, with tints, glyphs and the wake over them, all laid out by
+/// kine in the rain's cells. And the box that fits all that, with room
+/// above the window (`LIFT_ROOM`), in buffer pixels.
+fn lift(server: &Server, geom: &OutputGeom, logical: Rect, t: f32, seed: u64) -> (Rect, Effected) {
+    use kine::effects::dissolve::{DissolveConfig, DissolveField};
+    use kine::effects::rain::{atlas_box, CELL_H, CELL_W};
+    let (w, h) = (logical.w, logical.h);
+    let field = DissolveField::for_pixels(
+        w,
+        h,
+        LIFT_ROOM,
+        CELL_W,
+        CELL_H,
+        seed,
+        DissolveConfig::default(),
+    );
+    let frame = field.pixel_frame(w, h, CELL_W, CELL_H, t, rain_colors(server)[0]);
+    let to_buffer = |r: crate::anim::Rect| {
+        geom.to_buffer(&Rect::new(logical.x + r.x, logical.y + r.y, r.w, r.h))
+    };
+    // Where in the texture, which holds the window and nothing else.
+    let src = |r: crate::anim::Rect| {
+        let (w, h) = (w as f32, h as f32);
+        (
+            r.x as f32 / w,
+            r.y as f32 / h,
+            r.w as f32 / w,
+            r.h as f32 / h,
+        )
+    };
+    let mut pieces: Vec<GlyphQuad> = frame
+        .unchanged
+        .iter()
+        .map(|&r| GlyphQuad {
+            dst: to_buffer(r),
+            src: src(r),
+            color: [1.0; 4],
+        })
+        .collect();
+    let mut quads = Vec::new();
+    for piece in &frame.pieces {
+        let dst = to_buffer(piece.dst_rect);
+        pieces.push(GlyphQuad {
+            dst,
+            src: src(piece.src_rect),
+            color: [piece.alpha; 4],
+        });
+        // Washed with the tint as it goes.
+        if piece.tint[3] > 0.0 {
+            quads.push(GlyphQuad {
+                dst,
+                src: atlas_box(None),
+                color: piece.tint,
+            });
+        }
+    }
+    quads.extend(frame.quads.iter().map(|q| GlyphQuad {
+        dst: to_buffer(q.rect),
+        src: atlas_box(q.glyph),
+        color: q.color,
+    }));
+    let room = Rect::new(logical.x, logical.y - LIFT_ROOM, w, h + LIFT_ROOM);
+    (geom.to_buffer(&room), Effected::Lift { pieces, quads })
 }
 
 /// `wl_container_of` for a scene node's `link` in its parent's children.
@@ -370,6 +522,113 @@ fn push(items: &mut Vec<Item>, mut item: Item, window: Option<WindowCtx>) {
     items.push(item);
 }
 
+/// Walk the children of tree `node`, which is at `x`, `y` in the layout, as
+/// `collect` does.
+unsafe fn children(
+    server: &mut Server,
+    node: *mut wlr::wlr_scene_node,
+    (x, y): (i32, i32),
+    walk: &Walk,
+    window: Option<WindowCtx>,
+    items: &mut Vec<Item>,
+) {
+    let tree = node as *mut wlr::wlr_scene_tree;
+    let head = ptr::addr_of_mut!((*tree).children);
+    let mut link = (*head).next;
+    while link != head {
+        // Read the next link first: nothing here unlinks, but it costs
+        // nothing to be safe.
+        let next = (*link).next;
+        collect(server, node_from_link(link), x, y, walk, window, items);
+        link = next;
+    }
+}
+
+/// Walk window `w`'s tree `node`, at `x`, `y` in the layout, into a texture
+/// of its own, and add the item that puts that on the output as `effect`
+/// says. `outer` is the window's context on the output: what it is cut to
+/// while its workspace slides.
+#[allow(clippy::too_many_arguments)]
+unsafe fn capture(
+    server: &mut Server,
+    node: *mut wlr::wlr_scene_node,
+    (x, y): (i32, i32),
+    w: &WindowDraw,
+    effect: Effect,
+    walk: &Walk,
+    outer: Option<WindowCtx>,
+    items: &mut Vec<Item>,
+) {
+    let geom = walk.geom;
+    // The window with its border round it (a fullscreen window has none,
+    // but what the margin adds is off its output).
+    let bw = server.config.border_width.max(0);
+    let size = (w.drawn.0 + 2 * bw, w.drawn.1 + 2 * bw);
+    let full = scale_box(&Rect::new(0, 0, size.0, size.1), geom.scale);
+    if full.w <= 0 || full.h <= 0 {
+        return;
+    }
+    // Into the texture: upright, at the output's scale, the border's
+    // corner at its origin.
+    let into = OutputGeom {
+        ox: x - bw,
+        oy: y - bw,
+        scale: geom.scale,
+        out: Transform::NORMAL,
+        inv: Transform::NORMAL,
+        trans_w: full.w,
+        trans_h: full.h,
+    };
+    let inner_walk = Walk {
+        geom: &into,
+        bounds: full,
+        windows: walk.windows,
+    };
+    let ctx = WindowCtx {
+        bound: None,
+        ..window_ctx(w, (x, y), &into)
+    };
+    let mut inner = Vec::new();
+    children(server, node, (x, y), &inner_walk, Some(ctx), &mut inner);
+    cull(&mut inner, &mut Region(vec![full]), &Vec::new());
+    // Onto the output.
+    let logical = Rect::new(x - bw - geom.ox, y - bw - geom.oy, size.0, size.1);
+    let (dst, effect) = match effect {
+        Effect::Burn { t, seed } => {
+            let ember = kine::effects::ember::Ember {
+                seed,
+                ..Default::default()
+            };
+            let dst = geom.to_buffer(&logical);
+            let burn = [t, ember.gpu_seed(), ember.scale, ember.edge_width];
+            let (dx, dy) = ember.direction;
+            let drift = [dx, dy, ember.drift];
+            (dst, Effected::Burn { dst, burn, drift })
+        }
+        Effect::Lift { t, seed } => lift(server, geom, logical, t, seed),
+    };
+    if dst.intersect(&walk.bounds).is_none() {
+        return;
+    }
+    push(
+        items,
+        Item {
+            kind: Kind::Capture(Box::new(Capture {
+                tree: node as usize,
+                size: (full.w, full.h),
+                items: inner,
+                effect,
+            })),
+            dst,
+            bound: None,
+            opaque: Vec::new(),
+            clip: Region::default(),
+            mask: None,
+        },
+        outer,
+    );
+}
+
 /// Walk the scene from `node`, bottom to top, adding what is visible on this
 /// output. `x`, `y` is the parent's position in the layout; `window`, the
 /// window drawn differently (`WindowDraw`) that the walk is inside of, if
@@ -390,42 +649,21 @@ unsafe fn collect(
     let (x, y) = (x + (*node).x, y + (*node).y);
     match (*node).type_ {
         wlr::wlr_scene_node_type_WLR_SCENE_NODE_TREE => {
-            let window = match walk.windows.get(&(node as usize)) {
-                Some(w) => Some(WindowCtx {
-                    surface: w.surface,
-                    origin: (x, y),
-                    logical: Rect::new(x - geom.ox, y - geom.oy, w.drawn.0, w.drawn.1),
-                    stretch: (w.drawn != w.size).then(|| {
-                        (
-                            f64::from(w.drawn.0) / f64::from(w.size.0),
-                            f64::from(w.drawn.1) / f64::from(w.size.1),
-                        )
-                    }),
-                    round: w.round,
-                    look: w.look,
-                    bound: w.bound.map(|b| {
-                        geom.to_buffer(&Rect::new(b.x - geom.ox, b.y - geom.oy, b.w, b.h))
-                    }),
-                    rain: w.rain,
-                }),
+            let draw = walk.windows.get(&(node as usize));
+            let window = match draw {
+                Some(w) => Some(window_ctx(w, (x, y), geom)),
                 None => window,
             };
+            if let Some(w) = draw {
+                if let Some(effect) = w.capture {
+                    capture(server, node, (x, y), w, effect, walk, window, items);
+                    return;
+                }
+            }
             // This is the raining window's own tree (not one inside it): the
             // rain goes over everything in it, once it is all collected.
-            let raining = walk
-                .windows
-                .get(&(node as usize))
-                .and_then(|w| w.rain.map(|i| (i, w.drawn)));
-            let tree = node as *mut wlr::wlr_scene_tree;
-            let head = ptr::addr_of_mut!((*tree).children);
-            let mut link = (*head).next;
-            while link != head {
-                // Read the next link first: nothing here unlinks, but it
-                // costs nothing to be safe.
-                let next = (*link).next;
-                collect(server, node_from_link(link), x, y, walk, window, items);
-                link = next;
-            }
+            let raining = draw.and_then(|w| w.rain.map(|i| (i, w.drawn)));
+            children(server, node, (x, y), walk, window, items);
             if let Some((i, (w, h))) = raining {
                 let bw = server.config.border_width.max(0);
                 let dst = geom.to_buffer(&Rect::new(
@@ -670,7 +908,8 @@ unsafe fn draw_into(
     };
     let bounds = Rect::new(0, 0, buf_w, buf_h);
 
-    let (windows, rains) = windows(server, &geom);
+    let burns = server.own_render.burns();
+    let (windows, rains) = windows(server, &geom, burns);
     let walk = Walk {
         geom: &geom,
         bounds,
@@ -680,46 +919,22 @@ unsafe fn draw_into(
     let root = ptr::addr_of_mut!((*server.scene).tree.node);
     collect(server, root, 0, 0, &walk, None, &mut items);
 
-    // Top-down: each item gets what damage is still uncovered, then covers
-    // its opaque part for everything below.
     let mut remaining = Region(region_rects(&damage));
-    for item in items.iter_mut().rev() {
-        item.clip = remaining.intersect_rect(&item.dst);
-        if let Some(b) = item.bound {
-            item.clip = item.clip.intersect_rect(&b);
-        }
-        if let Some(i) = item.mask {
-            item.clip = item.clip.intersect_region(&rains[i].mask);
-        }
-        if item.clip.is_empty() {
-            continue;
-        }
-        for r in &item.opaque {
-            remaining.subtract_rect(r);
-        }
-    }
+    cull(&mut items, &mut remaining, &rains);
 
-    let drawn = match server.own_render.programs() {
-        Some(programs) => {
+    let drawn = match server.own_render.gl() {
+        Some((programs, captures)) => {
             let proj = super::geom::projection(buf_w, buf_h, Transform::FLIPPED_180);
             // Whatever nothing covers is black, as in wlroots.
             gl::draw_rect(programs, &proj, &bounds, [0.0, 0.0, 0.0, 1.0], &remaining.0);
-            for item in &items {
-                if item.clip.is_empty() {
-                    continue;
-                }
-                match &item.kind {
-                    Kind::Rect(color) => {
-                        gl::draw_rect(programs, &proj, &item.dst, *color, &item.clip.0)
-                    }
-                    Kind::Texture(t) => {
-                        gl::draw_texture(programs, &proj, t, &item.clip.0);
-                    }
-                    Kind::Glyphs(i) => {
-                        gl::draw_glyphs(programs, &proj, &rains[*i].quads, geom.out, &item.clip.0);
-                    }
-                }
-            }
+            let mut painter = Painter {
+                programs,
+                captures,
+                output: output as usize,
+                rains: &rains,
+            };
+            painter.draw(&proj, &items, geom.out, (buf_w, buf_h));
+            painter.captures.sweep(output as usize);
             true
         }
         None => false,
@@ -740,4 +955,78 @@ unsafe fn draw_into(
     wlr::wlr_output_state_set_damage(state, &new_damage);
     wlr::pixman_region32_fini(&mut new_damage);
     wlr::wlr_output_commit_state(output, state)
+}
+
+/// Top-down: each of `items` gets what of the damage `remaining` is still
+/// uncovered, cut to its bound and to what the rain over it has uncovered
+/// (`rains`), then covers its opaque part for everything below.
+fn cull(items: &mut [Item], remaining: &mut Region, rains: &Rains) {
+    for item in items.iter_mut().rev() {
+        item.clip = remaining.intersect_rect(&item.dst);
+        if let Some(b) = item.bound {
+            item.clip = item.clip.intersect_rect(&b);
+        }
+        if let Some(i) = item.mask {
+            item.clip = item.clip.intersect_region(&rains[i].mask);
+        }
+        if item.clip.is_empty() {
+            continue;
+        }
+        for r in &item.opaque {
+            remaining.subtract_rect(r);
+        }
+    }
+}
+
+/// What drawing a frame's items needs: the programs, the textures windows
+/// are drawn into and which output's they are, and the rain.
+struct Painter<'a> {
+    programs: &'a gl::Programs,
+    captures: &'a mut gl::Captures,
+    output: usize,
+    rains: &'a Rains,
+}
+
+impl Painter<'_> {
+    /// Draw `items`, culled, with `proj` into a framebuffer `size` big,
+    /// whose pixels are turned `out` from the scene's.
+    unsafe fn draw(&mut self, proj: &Mat3, items: &[Item], out: Transform, size: (i32, i32)) {
+        let programs = self.programs;
+        for item in items {
+            let clips = &item.clip.0;
+            if clips.is_empty() {
+                continue;
+            }
+            match &item.kind {
+                Kind::Rect(color) => gl::draw_rect(programs, proj, &item.dst, *color, clips),
+                Kind::Texture(t) => {
+                    gl::draw_texture(programs, proj, t, clips);
+                }
+                Kind::Glyphs(i) => {
+                    gl::draw_glyphs(programs, proj, &self.rains[*i].quads, out, clips);
+                }
+                Kind::Capture(c) => {
+                    let key = (c.tree, self.output);
+                    let Some((tex, back)) = self.captures.begin(key, c.size.0, c.size.1) else {
+                        continue;
+                    };
+                    // Row 0 at the top, as in a client's buffer.
+                    let into = super::geom::projection(c.size.0, c.size.1, Transform::FLIPPED_180);
+                    self.draw(&into, &c.items, Transform::NORMAL, c.size);
+                    gl::Captures::end(back, size.0, size.1);
+                    match &c.effect {
+                        Effected::Burn { dst, burn, drift } => {
+                            if let Some(p) = &programs.ember {
+                                gl::draw_ember(p, proj, tex, dst, out, *burn, *drift, clips);
+                            }
+                        }
+                        Effected::Lift { pieces, quads } => {
+                            gl::draw_batch(&programs.pieces, tex, proj, pieces, out, clips);
+                            gl::draw_glyphs(programs, proj, quads, out, clips);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -97,7 +97,6 @@ impl Region {
 pub(crate) struct Transform(pub u32);
 
 impl Transform {
-    #[cfg(test)]
     pub(crate) const NORMAL: Transform = Transform(0);
     pub(crate) const FLIPPED_180: Transform = Transform(6);
     const ROT_90: u32 = 1;

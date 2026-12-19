@@ -567,7 +567,8 @@ mod settings {
 
         let err = load("oxin.animations = { style = 'rian' }").expect_err("a typo");
         assert!(
-            err.contains("\"rain\", \"fade\", \"crt\"") && err.contains("rian"),
+            err.contains("\"rain\", \"fade\", \"crt\", \"ember\", \"dissolve\"")
+                && err.contains("rian"),
             "{err}"
         );
         let err = load("oxin.animations = { style = 1 }").expect_err("not a name");
@@ -575,19 +576,25 @@ mod settings {
     }
 
     #[test]
-    fn a_window_can_switch_off_like_a_tube_but_not_every_kine_style_is_drawn_yet() {
+    fn a_window_can_switch_off_burn_or_dissolve_but_not_every_kine_style_is_drawn_yet() {
         use crate::config::AnimStyle;
-        let cfg = load("oxin.animations = { style = 'crt' }").expect("loads");
-        assert_eq!(cfg.animations.style, AnimStyle::Crt);
+        for (name, style) in [
+            ("crt", AnimStyle::Crt),
+            ("ember", AnimStyle::Ember),
+            ("Dissolve", AnimStyle::Dissolve),
+        ] {
+            let cfg = load(&format!("oxin.animations = {{ style = '{name}' }}")).expect("loads");
+            assert_eq!(cfg.animations.style, style);
+        }
         let cfg =
-            load("oxin.animations = { style = 'crt' }\nassert(oxin.animations.style == 'crt')")
+            load("oxin.animations = { style = 'ember' }\nassert(oxin.animations.style == 'ember')")
                 .expect("reads back");
-        assert_eq!(cfg.animations.style, AnimStyle::Crt);
+        assert_eq!(cfg.animations.style, AnimStyle::Ember);
 
         // kine knows it, 0xin can't draw it yet.
-        let err = load("oxin.animations = { style = 'ember' }").expect_err("not drawn");
+        let err = load("oxin.animations = { style = 'vortex' }").expect_err("not drawn");
         assert!(
-            err.contains("doesn't draw \"ember\" yet") && err.contains("\"crt\""),
+            err.contains("doesn't draw \"vortex\" yet") && err.contains("\"dissolve\""),
             "{err}"
         );
         // A pulse never opens or closes anything.

@@ -1,6 +1,7 @@
 //! Animations: windows glide to a new place in the layout instead of
 //! jumping there, and open and close in a style (a fade, the rain, a tube
-//! switching off and on); workspaces slide in and out (`oxin.animations`).
+//! switching off and on, burning, dissolving); workspaces slide in and out
+//! (`oxin.animations`).
 //!
 //! Layout code says where a window goes (`place`); this module decides
 //! whether it gets there at once or over about `oxin.animations.layout`
@@ -15,8 +16,8 @@
 //! target mid-way carries on from where they are, as fast as they go.
 //! Opening and closing run on a clock (`Timer`, kine's `Timeline`), and
 //! look like the style says (`oxin.animations.style`): a fade and grow, the
-//! rain, or a tube switching off and on, each worked out by kine
-//! (`kine::effects`) and drawn by our renderer. Every frame moves things to where they are when the
+//! rain, a tube switching off and on, burning away or dissolving upward,
+//! each worked out by kine (`kine::effects`) and drawn by our renderer. Every frame moves things to where they are when the
 //! output will show it (`output::frame_time`), not when it is drawn, so the
 //! steps stay even however late the frame is handled.
 //!
@@ -88,8 +89,9 @@ struct Timer {
 
 /// How a window is drawn, besides where: at `alpha`; scaled by `zoom`
 /// (across, down) about the centre of its box, border and menus included;
-/// at a brightness (`bright`) with `scanlines` over it; or cut to what the
-/// `rain` over it has uncovered. Our renderer's alone.
+/// at a brightness (`bright`) with `scanlines` over it; cut to what the
+/// `rain` over it has uncovered; or burning or dissolving (`effect`). Our
+/// renderer's alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Look {
     pub(crate) alpha: f32,
@@ -100,6 +102,23 @@ pub(crate) struct Look {
     /// How much every other line of pixels is darkened, 0 to 1: a tube's.
     pub(crate) scanlines: f32,
     pub(crate) rain: Option<Rain>,
+    /// Drawn whole into a texture of its own first, and from there burnt
+    /// or taken apart. The rest of the look is then a fade, for a renderer
+    /// that can't (`render::frame`).
+    pub(crate) effect: Option<Effect>,
+}
+
+/// What a window drawn into a texture of its own (`Look::effect`) has done
+/// to it, `t` of the way (0 whole, 1 gone; opening plays it backwards):
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Effect {
+    /// burning away like paper from the bottom up, a glowing rim eating
+    /// into it and the ash drifting up (`kine::effects::ember`, kine's
+    /// GLSL, per pixel);
+    Burn { t: f32, seed: u32 },
+    /// coming apart in cells that lift off column by column, shimmer into
+    /// glyphs and evaporate, leaving a wake (`kine::effects::dissolve`).
+    Lift { t: f32, seed: u64 },
 }
 
 impl Look {
@@ -110,6 +129,7 @@ impl Look {
         bright: 1.0,
         scanlines: 0.0,
         rain: None,
+        effect: None,
     };
 
     /// Whether it is scaled at all.
@@ -130,7 +150,10 @@ impl Look {
 ///   slow-quick-slow out (`Rain`);
 /// - `crt` squashes it to a bright line and the line to a dot that fades, as
 ///   a tube switching off, and plays that backwards to switch it on
-///   (`CrtCollapse`, which eases each half itself).
+///   (`CrtCollapse`, which eases each half itself);
+/// - `ember` burns it away, `dissolve` lifts it off in cells (`Effect`),
+///   both evenly over the time, and backwards to bring it in; with a fade
+///   for a renderer that can't draw them.
 fn look_at(t: &Timer, now: Instant) -> Look {
     match t.style {
         AnimStyle::Rain => Look {
@@ -144,16 +167,28 @@ fn look_at(t: &Timer, now: Instant) -> Look {
                 zoom: (f64::from(f.scale_x), f64::from(f.scale_y)),
                 bright: f.brightness,
                 scanlines: f.scanline_intensity,
-                rain: None,
+                ..Look::PLAIN
             }
         }
         // The config only takes the styles 0xin draws
         // (`config::DRAWN_STYLES`); anything else fades.
-        _ => {
+        style => {
             let f = FadeZoom::from_timeline(&t.line, now, DEFAULT_MIN_ZOOM);
+            let at = t.line.t_out(now);
             Look {
                 alpha: f.alpha,
                 zoom: (f.zoom, f.zoom),
+                effect: match style {
+                    AnimStyle::Ember => Some(Effect::Burn {
+                        t: at,
+                        seed: t.line.seed32(),
+                    }),
+                    AnimStyle::Dissolve => Some(Effect::Lift {
+                        t: at,
+                        seed: t.line.seed,
+                    }),
+                    _ => None,
+                },
                 ..Look::PLAIN
             }
         }
@@ -1163,6 +1198,34 @@ mod tests {
         assert_eq!(at(&open, 0).alpha, 0.0);
         assert_eq!(at(&open, 250), at(&close, 150));
         assert_eq!(at(&open, 400), Look::PLAIN);
+    }
+
+    #[test]
+    fn a_window_burns_or_lifts_off_evenly_with_a_fade_to_fall_back_on() {
+        let start = Instant::now();
+        let at = |style, dir, t: u64| look_at(&timer(style, dir, start), start + ms(t));
+        let fade = |dir, t| look_at(&timer(AnimStyle::Fade, dir, start), start + ms(t));
+        // Evenly, out and back in, on the timer's seed.
+        let seed = timer(AnimStyle::Ember, Dir::Out, start).line.seed32();
+        assert_eq!(
+            at(AnimStyle::Ember, Dir::Out, 100).effect,
+            Some(Effect::Burn { t: 0.25, seed })
+        );
+        assert_eq!(
+            at(AnimStyle::Dissolve, Dir::In, 100).effect,
+            Some(Effect::Lift { t: 0.75, seed: 3 })
+        );
+        for style in [AnimStyle::Ember, AnimStyle::Dissolve] {
+            for (dir, t) in [(Dir::Out, 150), (Dir::In, 300)] {
+                let look = at(style, dir, t);
+                assert_eq!(
+                    (look.alpha, look.zoom),
+                    (fade(dir, t).alpha, fade(dir, t).zoom)
+                );
+                assert!(look.rain.is_none() && !look.toned());
+            }
+        }
+        assert_eq!(fade(Dir::Out, 150).effect, None);
     }
 
     #[test]

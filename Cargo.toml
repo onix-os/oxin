@@ -17,10 +17,11 @@ path = "src/bin/0xinctl.rs"
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 luna = { git = "https://github.com/onix-os/luna", tag = "v0.5.1" }
-# The springs, finger tracking and rain 0xin shares with the user's other
-# tools (forn, krax). Not on crates.io (that name is taken), so from git,
-# pinned to a tag; flake.nix holds its hash.
-kine = { git = "https://github.com/sn3rt/kine", tag = "v0.2.0" }
+# The springs, finger tracking and open/close styles 0xin shares with the
+# user's other tools (forn, krax); `shaders` brings the burn's GLSL. Not on
+# crates.io (that name is taken), so from git, pinned to a tag; flake.nix
+# holds its hash.
+kine = { git = "https://github.com/sn3rt/kine", tag = "v0.2.0", features = ["shaders"] }
 
 [build-dependencies]
 bindgen = "0.71"

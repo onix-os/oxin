@@ -5,6 +5,8 @@
 //! here matches one wlroots draws — plus rounded corners for window
 //! textures, cut in the same draw (no extra pass, no copy).
 
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 
@@ -25,15 +27,45 @@ const FRAGMENT_SHADER: GLenum = 0x8B30;
 const VERTEX_SHADER: GLenum = 0x8B31;
 const COMPILE_STATUS: GLenum = 0x8B81;
 const LINK_STATUS: GLenum = 0x8B82;
-const TEXTURE_2D: GLenum = 0x0DE1;
+pub(crate) const TEXTURE_2D: GLenum = 0x0DE1;
 const TEXTURE_WRAP_S: GLenum = 0x2802;
 const TEXTURE_WRAP_T: GLenum = 0x2803;
 const CLAMP_TO_EDGE: GLint = 0x812F;
 const RGBA: GLenum = 0x1908;
 const UNSIGNED_BYTE: GLenum = 0x1401;
+const FRAMEBUFFER: GLenum = 0x8D40;
+const FRAMEBUFFER_BINDING: GLenum = 0x8CA6;
+const FRAMEBUFFER_COMPLETE: GLenum = 0x8CD5;
+const COLOR_ATTACHMENT0: GLenum = 0x8CE0;
+const COLOR_BUFFER_BIT: u32 = 0x4000;
+const SCISSOR_TEST: GLenum = 0x0C11;
+const HIGH_FLOAT: GLenum = 0x8DF2;
 
 extern "C" {
     fn glActiveTexture(texture: GLenum);
+    fn glBindFramebuffer(target: GLenum, framebuffer: GLuint);
+    fn glCheckFramebufferStatus(target: GLenum) -> GLenum;
+    fn glClear(mask: u32);
+    fn glClearColor(r: f32, g: f32, b: f32, a: f32);
+    fn glDeleteFramebuffers(n: i32, framebuffers: *const GLuint);
+    fn glDeleteTextures(n: i32, textures: *const GLuint);
+    fn glFramebufferTexture2D(
+        target: GLenum,
+        attachment: GLenum,
+        textarget: GLenum,
+        texture: GLuint,
+        level: GLint,
+    );
+    fn glGenFramebuffers(n: i32, framebuffers: *mut GLuint);
+    fn glGetIntegerv(pname: GLenum, out: *mut GLint);
+    fn glGetShaderPrecisionFormat(
+        shader: GLenum,
+        precision: GLenum,
+        range: *mut GLint,
+        out: *mut GLint,
+    );
+    fn glUniform3f(loc: GLint, a: f32, b: f32, c: f32);
+    fn glViewport(x: GLint, y: GLint, width: i32, height: i32);
     fn glAttachShader(program: GLuint, shader: GLuint);
     fn glBindTexture(target: GLenum, texture: GLuint);
     fn glCompileShader(shader: GLuint);
@@ -185,10 +217,12 @@ void main() {
 }
 ";
 
-/// The rain's glyphs (`kine::effects::rain`), many in one draw: each vertex brings
-/// its place in buffer pixels, where it is in the glyph texture, and its
-/// colour (premultiplied), which the glyph's alpha cuts.
-const GLYPH_VERT: &str = "
+/// Many quads from one texture in one draw (`draw_batch`): each vertex
+/// brings its place in buffer pixels, where it is in the texture, and a
+/// colour (premultiplied). The rain's glyphs (`kine::effects::rain`) take
+/// the colour where the glyph is; a window's pieces (`kine::effects::
+/// dissolve`) are drawn as they are, at the colour's strength.
+const BATCH_VERT: &str = "
 uniform mat3 proj;
 attribute vec2 pos;
 attribute vec2 uv;
@@ -206,22 +240,65 @@ void main() {
 const GLYPH_FRAG: &str = "
 varying vec2 v_uv;
 varying vec4 v_color;
-uniform sampler2D atlas;
+uniform sampler2D tex;
 
 void main() {
-	gl_FragColor = v_color * texture2D(atlas, v_uv).a;
+	gl_FragColor = v_color * texture2D(tex, v_uv).a;
 }
 ";
 
-/// The compiled glyph program, and the texture of glyphs it draws from.
-pub(crate) struct GlyphProgram {
+const PIECES_FRAG: &str = "
+varying vec2 v_uv;
+varying vec4 v_color;
+uniform sampler2D tex;
+
+void main() {
+	gl_FragColor = texture2D(tex, v_uv) * v_color;
+}
+";
+
+/// A window burning away like paper (`kine::effects::ember`), drawn from the
+/// texture it was drawn into (`Captures`): kine's GLSL says, for each pixel,
+/// where in the window to take it from (the burnt part drifts up), how much
+/// of it is left, and how hot it glows; the glow tints it with kine's ember
+/// colours. `burn` is how far it is, the seed, the noise's scale and the
+/// burning rim's width; `drift` the way the burn runs, and how far it lifts.
+/// kine's noise needs highp floats (`AnimStyle::needs_highp_shader`).
+const EMBER_FRAG: &str = "
+varying vec2 v_texcoord;
+uniform sampler2D tex;
+uniform float alpha;
+uniform vec4 burn;
+uniform vec3 drift;
+
+void main() {
+	vec4 e = kine_ember(v_texcoord, burn.x, burn.y, burn.z, burn.w, drift.xy, drift.z);
+	vec4 color = texture2D(tex, e.xy) * e.z;
+	color.rgb = mix(color.rgb, kine_ember_ramp(e.w) * color.a, e.w);
+	gl_FragColor = color * alpha;
+}
+";
+
+/// A compiled batch program (`BATCH_VERT`).
+pub(crate) struct BatchProgram {
     program: GLuint,
     proj: GLint,
-    atlas_loc: GLint,
+    tex: GLint,
     pos: GLuint,
     uv: GLuint,
     color: GLuint,
-    atlas: GLuint,
+}
+
+/// The compiled ember program (`EMBER_FRAG`).
+pub(crate) struct EmberProgram {
+    program: GLuint,
+    proj: GLint,
+    tex_proj: GLint,
+    tex: GLint,
+    alpha: GLint,
+    burn: GLint,
+    drift: GLint,
+    pos: GLuint,
 }
 
 /// A compiled solid-colour program.
@@ -248,13 +325,19 @@ pub(crate) struct TexProgram {
 
 /// Every program the renderer draws with. `external` is `None` on a driver
 /// without `GL_OES_EGL_image_external`; textures that need it are then left
-/// out (wlroots only hands those over where the extension exists).
+/// out (wlroots only hands those over where the extension exists). `ember`
+/// is `None` on a GPU without highp floats in fragment shaders, such as the
+/// PinePhone's Mali-400: a window burning away fades instead. `atlas` is the
+/// rain's glyphs, which `glyphs` draws from.
 pub(crate) struct Programs {
     pub quad: QuadProgram,
     pub rgba: TexProgram,
     pub rgbx: TexProgram,
     pub external: Option<TexProgram>,
-    pub glyphs: GlyphProgram,
+    pub glyphs: BatchProgram,
+    pub atlas: GLuint,
+    pub pieces: BatchProgram,
+    pub ember: Option<EmberProgram>,
 }
 
 unsafe fn compile(kind: GLenum, src: &str) -> Result<GLuint, String> {
@@ -343,10 +426,62 @@ unsafe fn tex_program(extension: &str, sampler: &str, sample: &str) -> Result<Te
     })
 }
 
-/// Compile the glyph program and upload the rain's glyphs (kine's `atlas`),
-/// once.
-unsafe fn glyph_program() -> Result<GlyphProgram, String> {
-    let program = link(GLYPH_VERT, &format!("{PRECISION}{GLYPH_FRAG}"))?;
+unsafe fn batch_program(frag: &str) -> Result<BatchProgram, String> {
+    let program = link(BATCH_VERT, &format!("{PRECISION}{frag}"))?;
+    Ok(BatchProgram {
+        program,
+        proj: uniform(program, "proj"),
+        tex: uniform(program, "tex"),
+        pos: attrib(program, "pos"),
+        uv: attrib(program, "uv"),
+        color: attrib(program, "color"),
+    })
+}
+
+/// Whether fragment shaders have highp floats, which kine's noise needs.
+unsafe fn fragment_highp() -> bool {
+    let (mut range, mut precision) = ([0; 2], 0);
+    glGetShaderPrecisionFormat(
+        FRAGMENT_SHADER,
+        HIGH_FLOAT,
+        range.as_mut_ptr(),
+        &mut precision,
+    );
+    precision > 0
+}
+
+/// The ember program, on a GPU that can run it.
+unsafe fn ember_program() -> Option<EmberProgram> {
+    if !fragment_highp() {
+        eprintln!(
+            "0xin: this GPU has no highp floats in fragment shaders; \
+             windows that would burn away (style \"ember\") fade instead"
+        );
+        return None;
+    }
+    use kine::shaders::gles2::{EMBER_DISSOLVE, EMBER_RAMP, SIMPLEX2D};
+    let frag =
+        format!("precision highp float;\n{SIMPLEX2D}{EMBER_DISSOLVE}{EMBER_RAMP}{EMBER_FRAG}");
+    match link(COMMON_VERT, &frag) {
+        Ok(program) => Some(EmberProgram {
+            program,
+            proj: uniform(program, "proj"),
+            tex_proj: uniform(program, "tex_proj"),
+            tex: uniform(program, "tex"),
+            alpha: uniform(program, "alpha"),
+            burn: uniform(program, "burn"),
+            drift: uniform(program, "drift"),
+            pos: attrib(program, "pos"),
+        }),
+        Err(e) => {
+            eprintln!("0xin: no ember program, windows fade instead: {e}");
+            None
+        }
+    }
+}
+
+/// Upload the rain's glyphs (kine's `atlas`), once.
+unsafe fn glyph_atlas() -> GLuint {
     let (w, h, pixels) = kine::effects::rain::atlas();
     let mut atlas = 0;
     glGenTextures(1, &mut atlas);
@@ -368,15 +503,7 @@ unsafe fn glyph_program() -> Result<GlyphProgram, String> {
         pixels.as_ptr() as *const c_void,
     );
     glBindTexture(TEXTURE_2D, 0);
-    Ok(GlyphProgram {
-        program,
-        proj: uniform(program, "proj"),
-        atlas_loc: uniform(program, "atlas"),
-        pos: attrib(program, "pos"),
-        uv: attrib(program, "uv"),
-        color: attrib(program, "color"),
-        atlas,
-    })
+    atlas
 }
 
 impl Programs {
@@ -403,7 +530,10 @@ impl Programs {
             rgba,
             rgbx,
             external,
-            glyphs: glyph_program()?,
+            glyphs: batch_program(GLYPH_FRAG)?,
+            atlas: glyph_atlas(),
+            pieces: batch_program(PIECES_FRAG)?,
+            ember: ember_program(),
         })
     }
 }
@@ -586,19 +716,39 @@ pub(crate) unsafe fn draw_texture(
     true
 }
 
-/// One glyph or tint of the rain: where (buffer pixels), which part of the
-/// glyph texture (normalised x, y, width, height), in what colour
-/// (premultiplied).
+/// One quad of a batch (`draw_batch`): where (buffer pixels), which part of
+/// the texture (normalised x, y, width, height), in what colour
+/// (premultiplied). A glyph or tint of the rain, or a piece of a window.
 pub(crate) struct GlyphQuad {
     pub dst: super::geom::Rect,
     pub src: (f32, f32, f32, f32),
     pub color: [f32; 4],
 }
 
-/// Draw the rain's `quads` in one go, each cut to `clips`, the glyphs turned
-/// by the output's `transform` as a texture would be.
+/// Draw the rain's (or a dissolve's) glyphs and tints in one go, each cut to
+/// `clips`, turned by the output's `transform` as a texture would be.
 pub(crate) unsafe fn draw_glyphs(
     programs: &Programs,
+    proj: &super::geom::Mat3,
+    quads: &[GlyphQuad],
+    transform: super::geom::Transform,
+    clips: &[super::geom::Rect],
+) {
+    draw_batch(
+        &programs.glyphs,
+        programs.atlas,
+        proj,
+        quads,
+        transform,
+        clips,
+    );
+}
+
+/// Draw `quads` from texture `tex` with batch program `p`, in one go, each
+/// cut to `clips`, turned by the output's `transform` as a texture would be.
+pub(crate) unsafe fn draw_batch(
+    p: &BatchProgram,
+    tex: GLuint,
     proj: &super::geom::Mat3,
     quads: &[GlyphQuad],
     transform: super::geom::Transform,
@@ -640,12 +790,11 @@ pub(crate) unsafe fn draw_glyphs(
     if verts.is_empty() {
         return;
     }
-    let p = &programs.glyphs;
     set_blend(true);
     glUseProgram(p.program);
     glActiveTexture(TEXTURE0);
-    glBindTexture(TEXTURE_2D, p.atlas);
-    glUniform1i(p.atlas_loc, 0);
+    glBindTexture(TEXTURE_2D, tex);
+    glUniform1i(p.tex, 0);
     glUniformMatrix3fv(p.proj, 1, 0, proj.as_ptr());
     let stride = (FLOATS * std::mem::size_of::<f32>()) as i32;
     let base = verts.as_ptr();
@@ -665,4 +814,152 @@ pub(crate) unsafe fn draw_glyphs(
         glDisableVertexAttribArray(attr);
     }
     glBindTexture(TEXTURE_2D, 0);
+}
+
+/// Draw a window burning away (`EMBER_FRAG`) from `tex`, the texture it was
+/// drawn into, onto `dst`, turned by the output's `transform`; cut to
+/// `clips`. `burn` and `drift` as the shader has them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn draw_ember(
+    p: &EmberProgram,
+    proj: &super::geom::Mat3,
+    tex: GLuint,
+    dst: &super::geom::Rect,
+    transform: super::geom::Transform,
+    burn: [f32; 4],
+    drift: [f32; 3],
+    clips: &[super::geom::Rect],
+) {
+    set_blend(true);
+    glUseProgram(p.program);
+    glActiveTexture(TEXTURE0);
+    glBindTexture(TEXTURE_2D, tex);
+    glUniform1i(p.tex, 0);
+    glUniform1f(p.alpha, 1.0);
+    glUniform4f(p.burn, burn[0], burn[1], burn[2], burn[3]);
+    glUniform3f(p.drift, drift[0], drift[1], drift[2]);
+    glUniformMatrix3fv(p.proj, 1, 0, super::geom::box_matrix(proj, dst).as_ptr());
+    let tex_m = super::geom::tex_matrix((0.0, 0.0, 1.0, 1.0), transform);
+    glUniformMatrix3fv(p.tex_proj, 1, 0, tex_m.as_ptr());
+    draw_clipped(p.pos, dst, clips);
+    glBindTexture(TEXTURE_2D, 0);
+}
+
+/// A texture a window is drawn into before an effect draws it onto the
+/// output, and the framebuffer that draws into it.
+struct Target {
+    framebuffer: GLuint,
+    tex: GLuint,
+    size: (i32, i32),
+    used: bool,
+}
+
+impl Target {
+    /// A `w` × `h` texture to draw into; None if this driver can't draw
+    /// into one. Leaves its framebuffer bound.
+    unsafe fn new(w: i32, h: i32) -> Option<Target> {
+        let mut tex = 0;
+        glGenTextures(1, &mut tex);
+        glBindTexture(TEXTURE_2D, tex);
+        glTexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, LINEAR);
+        glTexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, LINEAR);
+        glTexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE);
+        glTexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE);
+        glTexImage2D(
+            TEXTURE_2D,
+            0,
+            RGBA as GLint,
+            w,
+            h,
+            0,
+            RGBA,
+            UNSIGNED_BYTE,
+            std::ptr::null(),
+        );
+        glBindTexture(TEXTURE_2D, 0);
+        let mut framebuffer = 0;
+        glGenFramebuffers(1, &mut framebuffer);
+        glBindFramebuffer(FRAMEBUFFER, framebuffer);
+        glFramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, tex, 0);
+        let target = Target {
+            framebuffer,
+            tex,
+            size: (w, h),
+            used: false,
+        };
+        if glCheckFramebufferStatus(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE {
+            target.delete();
+            return None;
+        }
+        Some(target)
+    }
+
+    unsafe fn delete(&self) {
+        glDeleteFramebuffers(1, &self.framebuffer);
+        glDeleteTextures(1, &self.tex);
+    }
+}
+
+/// The textures windows are drawn into before an effect draws them onto
+/// an output (`render::frame`'s captures), by window and output: kept from
+/// frame to frame while the window animates, and dropped once a frame of
+/// that output no longer needs one.
+#[derive(Default)]
+pub(crate) struct Captures(HashMap<(usize, usize), Target>);
+
+impl Captures {
+    /// Draw into the texture for `key` (window, output), `w` × `h` pixels,
+    /// cleared, until `end`. The texture, and the framebuffer `end` goes
+    /// back to; None if no texture can be drawn into.
+    pub(crate) unsafe fn begin(
+        &mut self,
+        key: (usize, usize),
+        w: i32,
+        h: i32,
+    ) -> Option<(GLuint, GLint)> {
+        let mut back = 0;
+        glGetIntegerv(FRAMEBUFFER_BINDING, &mut back);
+        if self.0.get(&key).is_some_and(|t| t.size != (w, h)) {
+            if let Some(old) = self.0.remove(&key) {
+                old.delete();
+            }
+        }
+        let t = match self.0.entry(key) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => match Target::new(w, h) {
+                Some(t) => e.insert(t),
+                None => {
+                    glBindFramebuffer(FRAMEBUFFER, back as GLuint);
+                    return None;
+                }
+            },
+        };
+        t.used = true;
+        glBindFramebuffer(FRAMEBUFFER, t.framebuffer);
+        glViewport(0, 0, w, h);
+        glDisable(SCISSOR_TEST);
+        glClearColor(0.0, 0.0, 0.0, 0.0);
+        glClear(COLOR_BUFFER_BIT);
+        Some((t.tex, back))
+    }
+
+    /// Back to drawing into framebuffer `back`, `w` × `h` (the output's).
+    pub(crate) unsafe fn end(back: GLint, w: i32, h: i32) {
+        glBindFramebuffer(FRAMEBUFFER, back as GLuint);
+        glViewport(0, 0, w, h);
+    }
+
+    /// A frame of `output` is drawn: drop its textures it didn't use.
+    pub(crate) unsafe fn sweep(&mut self, output: usize) {
+        self.0.retain(|&(_, out), t| {
+            if out != output {
+                return true;
+            }
+            let keep = std::mem::take(&mut t.used);
+            if !keep {
+                t.delete();
+            }
+            keep
+        });
+    }
 }

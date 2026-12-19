@@ -315,8 +315,16 @@ impl Default for TileDrag {
 pub use kine::config::AnimStyle;
 
 /// The styles 0xin draws so far: glyphs raining down a window (`rain`), a
-/// fade and grow (`fade`), and a tube switching off and on (`crt`).
-pub const DRAWN_STYLES: [AnimStyle; 3] = [AnimStyle::Rain, AnimStyle::Fade, AnimStyle::Crt];
+/// fade and grow (`fade`), a tube switching off and on (`crt`), burning
+/// away like paper (`ember`), and coming apart in rising cells
+/// (`dissolve`).
+pub const DRAWN_STYLES: [AnimStyle; 5] = [
+    AnimStyle::Rain,
+    AnimStyle::Fade,
+    AnimStyle::Crt,
+    AnimStyle::Ember,
+    AnimStyle::Dissolve,
+];
 
 /// How long each kind of animation takes, in milliseconds; 0 turns that
 /// kind off (`oxin.animations`).

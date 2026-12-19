@@ -24,6 +24,8 @@ pub(crate) struct OwnRenderer {
     enabled: bool,
     failed: bool,
     programs: Option<gl::Programs>,
+    /// Textures windows are drawn into before an effect draws them.
+    captures: gl::Captures,
     /// In an allocation of its own: a buffer's destroy, which drops its
     /// texture, comes from inside whatever code let go of the buffer, and
     /// that code holds the `Server` this renderer is part of.
@@ -61,6 +63,7 @@ impl OwnRenderer {
             enabled: false,
             failed: false,
             programs: None,
+            captures: gl::Captures::default(),
             textures: Box::into_raw(Box::default()),
         }
     }
@@ -85,6 +88,19 @@ impl OwnRenderer {
             }
         }
         self.programs.as_ref()
+    }
+
+    /// Whether windows can burn (`gl::Programs::ember`): the programs
+    /// compiled, on a GPU with highp floats.
+    fn burns(&mut self) -> bool {
+        self.programs().is_some_and(|p| p.ember.is_some())
+    }
+
+    /// The programs, as `programs` has them, and the textures windows are
+    /// drawn into.
+    fn gl(&mut self) -> Option<(&gl::Programs, &mut gl::Captures)> {
+        self.programs()?;
+        Some((self.programs.as_ref()?, &mut self.captures))
     }
 
     /// The texture for one of 0xin's own buffers, uploaded the first time

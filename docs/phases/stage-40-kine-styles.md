@@ -88,6 +88,6 @@ kine says what each style needs from a renderer (`AnimStyle::render_kind`):
 | Kind | Styles | What 0xin needs to draw it |
 |---|---|---|
 | Transform | `fade` | Done |
-| Cells | `rain`, `dissolve` | The rain is done. `dissolve` lifts pieces of the window, which needs one batched draw of many textured quads per surface, and room above the window's top edge |
-| Shader | `crt`, `ember`, `shockwave` | `crt` is done, through its frame state. `ember` needs a per-pixel burn mask in the texture shader, and highp floats (`needs_highp_shader`): 0xin must check the GPU has them and refuse `ember` where it doesn't, such as the PinePhone's Mali-400. `shockwave` is a pulse, so it needs a trigger (an urgent window, say) |
+| Cells | `rain`, `dissolve` | Done; `dissolve` in [stage 41](stage-41-ember-dissolve.md) |
+| Shader | `crt`, `ember`, `shockwave` | `crt` is done, through its frame state, and `ember` in [stage 41](stage-41-ember-dissolve.md). `shockwave` is a pulse, so it needs a trigger (an urgent window, say) |
 | Mesh | `suction`, `vortex`, `origami` | Windows drawn as a grid of vertices, each placed by kine's `DeformField`. The same grid would give wobbly windows (`jelly`), driven by the springs' speed |

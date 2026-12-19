@@ -7,6 +7,9 @@ for `expect` to compare (see lib.sh).
     preview PPM           the tile-drag preview's box: x,y,w,h
     white PPM X Y W H     near-white pixels in a region (the cursor's size)
     green PPM X Y W H     pure green pixels in a region (the rain's glyphs)
+    lit PPM X Y W H       pixels in a region that aren't (near) black
+    hot PPM X Y W H       glowing orange and yellow pixels (a burning edge)
+    same PPM X Y W H RGB  pixels in a region exactly r,g,b
     pixel PPM X Y         one pixel: r,g,b
     size PPM              the screenshot's size: w,h
     differ PPM PPM        how many pixels differ between two screenshots
@@ -108,6 +111,17 @@ def green(path, x0, y0, cw, ch):
     return str(n)
 
 
+def count(path, x0, y0, cw, ch, test):
+    w, _, px = ppm(path)
+    n = 0
+    for y in range(y0, y0 + ch):
+        for x in range(x0, x0 + cw):
+            o = (y * w + x) * 3
+            if test(px[o], px[o + 1], px[o + 2]):
+                n += 1
+    return str(n)
+
+
 def pixel(path, x, y):
     w, _, px = ppm(path)
     o = (y * w + x) * 3
@@ -181,6 +195,15 @@ def main(args):
         return white(args[1], *map(int, args[2:6]))
     if cmd == "green":
         return green(args[1], *map(int, args[2:6]))
+    if cmd == "lit":
+        return count(args[1], *map(int, args[2:6]), lambda r, g, b: max(r, g, b) > 30)
+    if cmd == "hot":
+        # Orange to yellow: kine's ember colours, not a pure red border, a
+        # dark window, or white text.
+        return count(args[1], *map(int, args[2:6]), lambda r, g, b: r > 120 and g > 40 and r - b > 80)
+    if cmd == "same":
+        want = tuple(map(int, args[6].split(",")))
+        return count(args[1], *map(int, args[2:6]), lambda r, g, b: (r, g, b) == want)
     if cmd == "pixel":
         return pixel(args[1], int(args[2]), int(args[3]))
     if cmd == "differ":

@@ -34,9 +34,9 @@ automatically to fill the screen instead of floating and overlapping.
 - **Plugins** — a neovim-shaped runtimepath (`plugin/` runs, `lua/` is required,
   `after/` last), so config somebody else wrote drops in as a directory.
 - **Animations** — windows glide to their new place when the tiles change, open and
-  close in a Matrix-style rain of glyphs (or fade and grow in and out, or switch off and
-  on like an old tube), and workspaces slide in and out (`oxin.animations`,
-  `oxin.rain_colors`).
+  close in a Matrix-style rain of glyphs (or fade and grow in and out, switch off and
+  on like an old tube, burn away like paper, or dissolve into rising cells), and
+  workspaces slide in and out (`oxin.animations`, `oxin.rain_colors`).
 - **Pointer + cursor** with click-to-focus, or focus-follows-mouse
   (`oxin.focus_follows_mouse = true`). Apps ask for their cursor by name
   (`cursor-shape-v1`), drawn from one theme for all, Adwaita unless you pick another
@@ -278,7 +278,7 @@ oxin.cursor = { theme = "Adwaita", size = 24 }  -- unset: XCURSOR_THEME/SIZE, el
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges
 oxin.animations = { layout = 200, open = 360, close = 380, workspace = 250,  -- ms; 0 or false: off
-                    style = "rain" }  -- how windows open and close: rain | fade | crt
+                    style = "rain" }  -- how windows open and close: rain | fade | crt | ember | dissolve
 oxin.rain_colors = { { 0.35, 0.65, 1.0 } }  -- the rain's colours, one per column; unset: the focused border's
 
 -- Monitors without a position of their own: "right" of the main one (the
@@ -707,7 +707,12 @@ uncovering it as it opens and wiping it away as it closes. `"fade"` fades and
 grows a window in, and fades and shrinks it out; it looks right at about 150
 ms, the rain at about 360. `"crt"` switches a window off like an old tube:
 it squashes into a bright band with scanlines, then a line that shrinks to a
-dot, and opening plays that backwards. The styles come from
+dot, and opening plays that backwards. `"ember"` burns a window away like
+paper from the bottom up, a glowing edge eating into it and the ash drifting
+up; it needs a GPU with high-precision shaders, and fades windows instead on
+one without (the PinePhone's, say). `"dissolve"` takes a window apart in
+cells that lift off column by column, shimmer into glyphs in the rain's first
+colour and evaporate, leaving a wake. Both play backwards to open. The styles come from
 [kine](https://github.com/sn3rt/kine), the animation crate 0xin shares with
 other tools; one kine has that 0xin doesn't draw yet is refused with the
 list of those it does. `rain_colors` is a list of up to eight colours,
@@ -716,7 +721,7 @@ border's colour, so it follows a theme that sets that. Gliding and sliding move 
 they ease in over a frame or two and settle gently, a change of plan mid-way
 carries on without a jerk, and each frame is timed by when the monitor shows
 it. Fading, scaling, stretching, and keeping a sliding workspace off the
-monitor next to it need 0xin's own renderer, and so does the rain, so when
+monitor next to it need 0xin's own renderer, and so do the styles, so when
 wlroots draws (see above) windows still glide, at their own size, and the
 rest is instant. Nothing animates while you drag a window, which follows the
 pointer. While something moves, every monitor redraws in full each frame.
