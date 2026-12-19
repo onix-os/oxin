@@ -95,7 +95,7 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
 
         let place = |tl: *mut Toplevel, x: i32, y: i32, w: i32, h: i32| {
             crate::anim::place(server, tl, crate::anim::Rect { x, y, w, h });
-            wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
+            crate::window::set_size(tl, w, h);
             // TEMP TEST: disabled to check if clip is cropping Firefox's content.
             // crate::scene::set_tree_clip((*tl).scene_tree, w, h);
         };
@@ -449,7 +449,7 @@ pub(crate) mod tests {
     pub(crate) unsafe fn toplevel_at(x: i32, y: i32, w: i32, h: i32) -> *mut Toplevel {
         Box::into_raw(Box::new(Toplevel {
             server: ptr::null_mut(),
-            xdg_toplevel: ptr::null_mut(),
+            shell: Shell::Xdg(ptr::null_mut()),
             scene_tree: ptr::null_mut(),
             x,
             y,

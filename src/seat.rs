@@ -74,11 +74,8 @@ pub(crate) unsafe fn keyboard_enter(seat: *mut wlr::wlr_seat, surface: *mut wlr:
 }
 
 /// Give a window keyboard focus.
-pub(crate) unsafe fn focus_toplevel(
-    seat: *mut wlr::wlr_seat,
-    toplevel: *mut wlr::wlr_xdg_toplevel,
-) {
-    keyboard_enter(seat, (*(*toplevel).base).surface);
+pub(crate) unsafe fn focus_toplevel(seat: *mut wlr::wlr_seat, tl: *mut crate::state::Toplevel) {
+    keyboard_enter(seat, crate::window::surface(tl));
 }
 
 /// One keyboard, hardware or virtual. Its listeners go when the device does

@@ -363,14 +363,21 @@ pub(crate) struct FrameCtx {
     pub(crate) presented: std::cell::Cell<Option<(std::time::Instant, std::time::Duration)>>,
 }
 
+/// Which protocol a window speaks. Code outside `crate::window` and the
+/// shell's own module never looks inside: it asks `crate::window`.
+#[derive(Clone, Copy)]
+pub(crate) enum Shell {
+    Xdg(*mut wlr::wlr_xdg_toplevel),
+}
+
 /// One application window we track. Heap-allocated; a raw pointer to it is the
 /// `userdata` for that window's map/unmap/destroy listeners.
 pub(crate) struct Toplevel {
     pub(crate) server: *mut Server,
-    pub(crate) xdg_toplevel: *mut wlr::wlr_xdg_toplevel,
+    pub(crate) shell: Shell,
     pub(crate) scene_tree: *mut wlr::wlr_scene_tree,
     /// This window's rect as of the last `tiling::refresh()` pass. Not
-    /// authoritative (the scene node / xdg_toplevel size are) — just a cache
+    /// authoritative (the scene node and the client's own size are) — just a cache
     /// for directional focus/move to compare windows against each other.
     pub(crate) x: i32,
     pub(crate) y: i32,

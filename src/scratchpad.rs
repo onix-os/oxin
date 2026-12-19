@@ -236,10 +236,10 @@ pub(crate) unsafe fn claim(server: &Server, tl: *mut Toplevel) -> Option<Scratch
     if let Some(name) = &(*tl).scratchpad {
         return server.config.scratchpad(name).cloned();
     }
-    if !crate::xdg_shell::parent((*tl).xdg_toplevel).is_null() {
+    if crate::window::is_dialog(tl) {
         return None;
     }
-    let app_id = crate::xdg_shell::app_id((*tl).xdg_toplevel);
+    let app_id = crate::window::app_id(tl);
     if app_id.is_null() {
         return None;
     }

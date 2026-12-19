@@ -330,13 +330,13 @@ pub(crate) unsafe extern "C" fn handle_session_active(userdata: *mut c_void, _da
     for tl in windows {
         // Its open menus would be left pointing into the tree destroyed
         // here (see `close_popups`); the app reopens one when asked.
-        crate::xdg_shell::close_popups((*(*tl).xdg_toplevel).base);
+        crate::window::close_popups(tl);
         crate::scene::destroy_tree((*tl).scene_tree);
         // Rebuild into the layer matching the window's state, so a
         // fullscreen window comes back above the bars (and a floating
         // one above the tiles), not under them.
         let tree = crate::toplevel::layer(server, tl);
-        (*tl).scene_tree = crate::xdg_shell::add_toplevel_tree(tree, (*tl).xdg_toplevel);
+        (*tl).scene_tree = crate::window::add_tree(tree, tl);
         // A fresh tree starts at 0,0: nothing to glide from.
         crate::anim::forget(tl);
         // The fresh tree's wlroots listeners now sit behind ours; masking

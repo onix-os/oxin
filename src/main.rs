@@ -54,6 +54,7 @@ mod toplevel;
 mod touch;
 mod touchpad;
 mod wallpaper;
+mod window;
 mod wl;
 mod workspaces;
 mod xdg_shell;

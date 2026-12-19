@@ -461,7 +461,7 @@ pub(crate) unsafe fn focus_windows_of(server: &mut Server, id: usize) {
     }
     let ws = &server.workspaces[id];
     match ws.windows.get(ws.focused) {
-        Some(&tl) => crate::seat::focus_toplevel(server.seat, (*tl).xdg_toplevel),
+        Some(&tl) => crate::seat::focus_toplevel(server.seat, tl),
         None => crate::wlr::wlr_seat_keyboard_clear_focus(server.seat),
     }
 }
@@ -482,11 +482,11 @@ pub(crate) unsafe fn refocus(server: &mut Server, id: usize) {
             let hit = ws
                 .windows
                 .iter()
-                .position(|&tl| crate::xdg_shell::surface((*tl).xdg_toplevel) == root);
+                .position(|&tl| crate::window::surface(tl) == root);
             if let Some(i) = hit {
                 let tl = ws.windows[i];
                 server.workspaces[id].focused = i;
-                crate::seat::focus_toplevel(server.seat, (*tl).xdg_toplevel);
+                crate::seat::focus_toplevel(server.seat, tl);
                 return;
             }
         }

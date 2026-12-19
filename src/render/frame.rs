@@ -265,7 +265,7 @@ unsafe fn windows(server: &Server, geom: &OutputGeom, burns: bool) -> (Windows, 
     let rounding = server.config.corner_radius > 0;
     for ws in server.workspaces.values() {
         for &tl in &ws.windows {
-            let Some(size) = crate::xdg_shell::window_box((*tl).xdg_toplevel) else {
+            let Some(size) = crate::window::window_box(tl) else {
                 continue;
             };
             let drawn = crate::anim::drawn_size(tl).unwrap_or(size);
@@ -279,7 +279,7 @@ unsafe fn windows(server: &Server, geom: &OutputGeom, burns: bool) -> (Windows, 
             windows.insert(
                 (*tl).scene_tree as usize,
                 WindowDraw {
-                    surface: crate::xdg_shell::surface((*tl).xdg_toplevel),
+                    surface: crate::window::surface(tl),
                     size,
                     drawn,
                     round,

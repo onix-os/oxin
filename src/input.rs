@@ -100,7 +100,7 @@ pub(crate) unsafe fn click_focus(server: &mut Server, root: *mut wlr::wlr_surfac
         let hit = ws
             .windows
             .iter()
-            .position(|&tl| crate::xdg_shell::surface((*tl).xdg_toplevel) == root);
+            .position(|&tl| crate::window::surface(tl) == root);
         if let Some(idx) = hit {
             ws.focused = idx;
             return;
@@ -132,7 +132,7 @@ pub(crate) unsafe fn double_tap(server: &mut Server, root: *mut wlr::wlr_surface
         .position(|&w| w == tl)
         .unwrap();
     server.workspaces[wi].focused = idx;
-    crate::seat::focus_toplevel(server.seat, (*tl).xdg_toplevel);
+    crate::seat::focus_toplevel(server.seat, tl);
 
     let action = server
         .config
@@ -258,7 +258,7 @@ pub(crate) unsafe fn grab_motion(server: &mut Server, cx: f64, cy: f64) -> bool 
             // matter honor it.
             let w = (server.grab_w + dx).max(MIN_FLOAT_SIZE);
             let h = (server.grab_h + dy).max(MIN_FLOAT_SIZE);
-            wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
+            crate::window::set_size(tl, w, h);
             ((*tl).w, (*tl).h) = (w, h);
             true
         }

@@ -353,7 +353,7 @@ pub(crate) unsafe fn focus_surface(p: *mut Pointer, surface: *mut wlr::wlr_surfa
     }
     let root = wlr::wlr_surface_get_root_surface(surface);
     let layer = wlr::wlr_layer_surface_v1_try_from_wlr_surface(root);
-    let focusable = !wlr::wlr_xdg_toplevel_try_from_wlr_surface(root).is_null()
+    let focusable = crate::window::is_window(root)
         || !wlr::wlr_session_lock_surface_v1_try_from_wlr_surface(root).is_null()
         || (!layer.is_null()
             && (*layer).current.keyboard_interactive
@@ -395,14 +395,11 @@ unsafe fn maybe_hover_focus(
         None if prev.is_null() => ptr::null_mut(),
         None => wlr::wlr_surface_get_root_surface(prev),
     };
-    if root == prev_root || wlr::wlr_xdg_toplevel_try_from_wlr_surface(root).is_null() {
+    if root == prev_root || !crate::window::is_window(root) {
         return;
     }
     let focused = (*(*p).seat).keyboard_state.focused_surface;
-    if !focused.is_null()
-        && wlr::wlr_xdg_toplevel_try_from_wlr_surface(wlr::wlr_surface_get_root_surface(focused))
-            .is_null()
-    {
+    if !focused.is_null() && !crate::window::is_window(wlr::wlr_surface_get_root_surface(focused)) {
         return;
     }
     focus_surface(p, root);

@@ -229,7 +229,7 @@ pub(crate) unsafe fn finish(server: &mut Server, x: f64, y: f64) {
     if let Target::Replace(other) = target {
         trade_places(server, dragged, other);
         refresh(server);
-        crate::seat::focus_toplevel(server.seat, (*dragged).xdg_toplevel);
+        crate::seat::focus_toplevel(server.seat, dragged);
         return;
     }
     if crate::workspaces::detach(server, dragged).is_none() {
@@ -275,7 +275,7 @@ pub(crate) unsafe fn finish(server: &mut Server, x: f64, y: f64) {
         Target::Replace(_) => unreachable!("handled above"),
     }
     refresh(server);
-    crate::seat::focus_toplevel(server.seat, (*dragged).xdg_toplevel);
+    crate::seat::focus_toplevel(server.seat, dragged);
 }
 
 /// Tiled windows `a` and `b` swap their slots in their workspaces' window

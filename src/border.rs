@@ -1,5 +1,5 @@
 //! Window borders: a frame of `width` logical pixels just outside a
-//! toplevel's window box (`xdg_shell::window_box`), in one colour.
+//! toplevel's window box (`window::window_box`), in one colour.
 //!
 //! It is a scene tree of its own at the *bottom* of the toplevel's scene
 //! tree: moving, hiding or restacking the window carries the border along
@@ -27,7 +27,8 @@
 //! or the scene rebuild after a VT switch, src/output.rs). A destroy listener
 //! forgets the nodes when that happens, and the next update builds new ones.
 
-use crate::{scene, wl, wlr, xdg_shell};
+use crate::state::Toplevel;
+use crate::{scene, wl, wlr};
 use std::os::raw::{c_int, c_void};
 use std::ptr;
 
@@ -177,7 +178,7 @@ unsafe extern "C" fn find_root_buffer(
     }
 }
 
-/// Bring the border of the window `xdg_toplevel` (whose scene tree is
+/// Bring the border of the window `tl` (whose scene tree is
 /// `scene_tree`) in line: `width` 0 hides it, as does the window being
 /// unmapped or fullscreen. It goes round the window's box, or round `size`
 /// instead while the window is drawn at another (`crate::anim`). `border` is
@@ -185,15 +186,15 @@ unsafe extern "C" fn find_root_buffer(
 pub(crate) unsafe fn update(
     border: &mut *mut Border,
     scene_tree: *mut wlr::wlr_scene_tree,
-    xdg_toplevel: *mut wlr::wlr_xdg_toplevel,
+    tl: *mut Toplevel,
     size: Option<(i32, i32)>,
     width: i32,
     radius: i32,
     color: (f32, f32, f32),
 ) {
-    let root = (*(*xdg_toplevel).base).surface;
+    let root = crate::window::surface(tl);
     let window_box = if width > 0 && (*root).mapped {
-        xdg_shell::window_box(xdg_toplevel).map(|own| size.unwrap_or(own))
+        crate::window::window_box(tl).map(|own| size.unwrap_or(own))
     } else {
         None
     };

@@ -367,7 +367,7 @@ pub(crate) unsafe fn close(server: &mut Server, tl: *mut Toplevel) {
     if ms == 0 || !server.own_render.active() || !(*node).enabled {
         return;
     }
-    let Some(size) = crate::xdg_shell::window_box((*tl).xdg_toplevel) else {
+    let Some(size) = crate::window::window_box(tl) else {
         return;
     };
     let tree = wlr::wlr_scene_tree_create((*node).parent);
@@ -377,7 +377,7 @@ pub(crate) unsafe fn close(server: &mut Server, tl: *mut Toplevel) {
     // In the window's place: same layer, just above it, where it is drawn.
     wlr::wlr_scene_node_set_position(&mut (*tree).node, (*node).x, (*node).y);
     wlr::wlr_scene_node_place_above(&mut (*tree).node, node);
-    let surface = crate::xdg_shell::surface((*tl).xdg_toplevel);
+    let surface = crate::window::surface(tl);
     copy_children((*tl).scene_tree, tree, (0, 0), true, surface);
     let round = server.config.corner_radius > 0 && !(*tl).fullscreen;
     let timer = start_timer(server, Dir::Out, ms);

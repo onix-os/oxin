@@ -297,13 +297,13 @@ unsafe fn window_line(server: &Server, tl: *mut Toplevel, workspace: Option<usiz
     } else {
         "unfocused"
     };
-    let app_id = text(crate::xdg_shell::app_id((*tl).xdg_toplevel));
+    let app_id = text(crate::window::app_id(tl));
     let app_id = if app_id.is_empty() {
         "-".to_string()
     } else {
         app_id.replace(char::is_whitespace, "_")
     };
-    let title = text(crate::xdg_shell::title((*tl).xdg_toplevel)).replace(['\n', '\r'], " ");
+    let title = text(crate::window::title(tl)).replace(['\n', '\r'], " ");
     format!("window {workspace} {state} {focus} {app_id} {title}\n")
 }
 

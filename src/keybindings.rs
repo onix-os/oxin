@@ -29,7 +29,7 @@ pub(crate) unsafe fn focus_index(server: &mut Server, idx: usize) {
     }
     let i = idx % len;
     server.workspaces[a].focused = i;
-    crate::seat::focus_toplevel(server.seat, (*server.workspaces[a].windows[i]).xdg_toplevel);
+    crate::seat::focus_toplevel(server.seat, server.workspaces[a].windows[i]);
 }
 
 /// A focus key picked window `idx` (wrapped) of the focused output's
@@ -54,7 +54,7 @@ unsafe fn close_focused(server: &Server) {
     }
     let ws = &server.workspaces[active_workspace(server)];
     if let Some(&tl) = ws.windows.get(ws.focused) {
-        wlr::wlr_xdg_toplevel_send_close((*tl).xdg_toplevel);
+        crate::window::close(tl);
     }
 }
 

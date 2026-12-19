@@ -12,17 +12,16 @@ use std::ffi::CStr;
 use std::os::raw::c_void;
 use std::ptr;
 
-/// A client created an application window (toplevel).
-pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data: *mut c_void) {
-    let server = userdata as *mut Server;
-    let toplevel = data as *mut wlr::wlr_xdg_toplevel;
-
-    // Give it a scene node, then track it in Rust. We don't add it to the
-    // layout yet — that happens on map, when it actually has content.
-    let scene_tree = xdg_shell::add_toplevel_tree((*server).tree_normal, toplevel);
-    let tl = Box::into_raw(Box::new(Toplevel {
+/// Start tracking a window, on no workspace yet and listening to nothing:
+/// its shell's code does that. Freed by `destroyed`.
+pub(crate) fn new_toplevel(
+    server: *mut Server,
+    shell: Shell,
+    scene_tree: *mut wlr::wlr_scene_tree,
+) -> *mut Toplevel {
+    Box::into_raw(Box::new(Toplevel {
         server,
-        xdg_toplevel: toplevel,
+        shell,
         scene_tree,
         x: 0,
         y: 0,
@@ -42,15 +41,24 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
         subsurface_watches: Vec::new(),
         border: ptr::null_mut(),
         anim: Default::default(),
-    }));
+    }))
+}
+
+/// A client created an application window (toplevel).
+pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data: *mut c_void) {
+    let server = userdata as *mut Server;
+    let toplevel = data as *mut wlr::wlr_xdg_toplevel;
+
+    // Give it a scene node, then track it in Rust. We don't add it to the
+    // layout yet — that happens on map, when it actually has content.
+    let scene_tree = xdg_shell::add_toplevel_tree((*server).tree_normal, toplevel);
+    let tl = new_toplevel(server, Shell::Xdg(toplevel), scene_tree);
 
     // Listen for its lifecycle so Rust can keep the window list current. We keep
     // the listener handles to unregister them on destroy.
     let ud = tl as *mut c_void;
     let root = xdg_shell::surface(toplevel);
-    // Every commit: handle_commit answers the first one with a configure of
-    // the window's predicted tile size, so its first frame is already right.
-    (*tl).commit_listener = wl::listen(&mut (*root).events.commit, handle_commit, ud);
+    watch_surface(tl);
     (*tl).map_listener = wl::listen(&mut (*root).events.map, handle_map, ud);
     (*tl).unmap_listener = wl::listen(&mut (*root).events.unmap, handle_unmap, ud);
     (*tl).destroy_listener = wl::listen(&mut (*toplevel).events.destroy, handle_destroy, ud);
@@ -61,13 +69,23 @@ pub(crate) unsafe extern "C" fn handle_new_toplevel(userdata: *mut c_void, data:
         handle_request_fullscreen,
         ud,
     );
-    // Window opacity has to be reapplied on a subsurface's own commit, not
-    // just the root's: wlroots resets a surface's scene opacity whenever it
-    // commits, and a desynchronized subsurface commits on its own. Like
-    // the commit listener above, this goes after the scene tree's own
-    // listeners on the same signal — see reorder_listeners_after_scene_rebuild.
-    // A client may also have added subsurfaces before giving the surface
-    // this role; those are picked up by walking what's already there.
+}
+
+/// Start listening to the window's surfaces, after its scene tree exists:
+/// every commit of the root (`handle_commit`: an xdg window's first is
+/// answered with a configure of its predicted tile size, so its first frame
+/// is already right), and of each subsurface. Window opacity has to be
+/// reapplied on a subsurface's own commit, not just the root's: wlroots
+/// resets a surface's scene opacity whenever it commits, and a
+/// desynchronized subsurface commits on its own. These go after the scene
+/// tree's own listeners on the same signals — see
+/// reorder_listeners_after_scene_rebuild. A client may also have added
+/// subsurfaces before giving the surface this role; those are picked up by
+/// walking what's already there.
+pub(crate) unsafe fn watch_surface(tl: *mut Toplevel) {
+    let ud = tl as *mut c_void;
+    let root = crate::window::surface(tl);
+    (*tl).commit_listener = wl::listen(&mut (*root).events.commit, handle_commit, ud);
     (*tl).subsurface_listener = wl::listen(
         &mut (*root).events.new_subsurface,
         handle_new_subsurface,
@@ -143,7 +161,7 @@ unsafe extern "C" fn handle_subsurface_commit(userdata: *mut c_void, _data: *mut
 /// ours back to the end.
 pub(crate) unsafe fn reorder_listeners_after_scene_rebuild(tl: *mut Toplevel) {
     let ud = tl as *mut c_void;
-    let root = xdg_shell::surface((*tl).xdg_toplevel);
+    let root = crate::window::surface(tl);
     wl::remove((*tl).commit_listener);
     (*tl).commit_listener = wl::listen(&mut (*root).events.commit, handle_commit, ud);
     wl::remove((*tl).subsurface_listener);
@@ -201,11 +219,11 @@ pub(crate) unsafe fn layer_for(
 /// Put a window into or out of fullscreen: full output box, painted above
 /// layer-shell bars (the `tree_fullscreen` scene layer). Also answers the
 /// client — the protocol requires every state request to get a configure,
-/// which `wlr_xdg_toplevel_set_fullscreen` schedules.
+/// which `window::set_fullscreen` sends.
 pub(crate) unsafe fn set_fullscreen(server: &mut Server, tl: *mut Toplevel, on: bool) {
     if (*tl).fullscreen == on {
         // Still answer the request (a configure is mandatory either way).
-        wlr::wlr_xdg_toplevel_set_fullscreen((*tl).xdg_toplevel, on);
+        crate::window::set_fullscreen(tl, on);
         return;
     }
     // Untrack/track around the flag flip: tiled_position (which both read)
@@ -217,7 +235,7 @@ pub(crate) unsafe fn set_fullscreen(server: &mut Server, tl: *mut Toplevel, on: 
         }
     }
     (*tl).fullscreen = on;
-    wlr::wlr_xdg_toplevel_set_fullscreen((*tl).xdg_toplevel, on);
+    crate::window::set_fullscreen(tl, on);
     crate::scene::reparent_tree((*tl).scene_tree, layer(server, tl));
     if !on && !(*tl).floating {
         if let Some(a) = ws_idx {
@@ -286,11 +304,11 @@ pub(crate) unsafe fn set_floating(server: &mut Server, tl: *mut Toplevel, on: bo
     if on {
         // The configured default floating size, centered — not the size it
         // happened to have as a tile.
-        crate::xdg_shell::set_tiled((*tl).xdg_toplevel, false);
+        crate::window::set_tiled(tl, false);
         let (w, h) = float_default_size(server);
         place_floating(server, tl, w, h);
     } else {
-        crate::xdg_shell::set_tiled((*tl).xdg_toplevel, true);
+        crate::window::set_tiled(tl, true);
         if !(*tl).fullscreen {
             if let Some(a) = ws_idx {
                 tree_track(&mut server.workspaces[a], tl);
@@ -356,7 +374,7 @@ pub(crate) unsafe fn place_floating_at(
         ScratchpadPosition::Top => ay + bw,
     };
     crate::anim::place(server, tl, crate::anim::Rect { x, y, w, h });
-    wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
+    crate::window::set_size(tl, w, h);
     crate::scene::set_tree_clip((*tl).scene_tree, 0, 0);
 }
 
@@ -391,8 +409,7 @@ pub(crate) unsafe fn clamp_floating(
 /// Checked on the initial commit (the first configure already differs) and
 /// re-checked on map for a late-set parent.
 unsafe fn floats_naturally(tl: *mut Toplevel) -> bool {
-    !crate::xdg_shell::parent((*tl).xdg_toplevel).is_null()
-        || crate::xdg_shell::fixed_size((*tl).xdg_toplevel)
+    crate::window::is_dialog(tl) || crate::window::fixed_size(tl)
 }
 
 /// The configured default floating size (`float_size`, percentages) applied
@@ -415,13 +432,16 @@ unsafe fn float_default_size(server: &Server) -> (i32, i32) {
 /// foot waits for its first commit), and the configure set_fullscreen
 /// schedules would then abort the compositor. Its request stays in
 /// `requested` and `handle_map` applies it.
-unsafe extern "C" fn handle_request_fullscreen(userdata: *mut c_void, _data: *mut c_void) {
+pub(crate) unsafe extern "C" fn handle_request_fullscreen(
+    userdata: *mut c_void,
+    _data: *mut c_void,
+) {
     let tl = userdata as *mut Toplevel;
-    if !(*(*(*tl).xdg_toplevel).base).initialized {
+    if !crate::window::configurable(tl) {
         return;
     }
     let (_held, server) = Server::enter((*tl).server);
-    let want = crate::xdg_shell::requested_fullscreen((*tl).xdg_toplevel);
+    let want = crate::window::requested_fullscreen(tl);
     set_fullscreen(server, tl, want);
 }
 
@@ -473,7 +493,7 @@ pub(crate) unsafe fn apply_border(server: &Server, tl: *mut Toplevel) {
     crate::border::update(
         &mut (*tl).border,
         (*tl).scene_tree,
-        (*tl).xdg_toplevel,
+        tl,
         size,
         width,
         radius,
@@ -533,20 +553,15 @@ pub(crate) unsafe fn toplevel_from_surface(
         .workspaces
         .values()
         .flat_map(|ws| ws.windows.iter().copied())
-        .find(|&tl| crate::xdg_shell::surface((*tl).xdg_toplevel) == surface)
+        .find(|&tl| crate::window::surface(tl) == surface)
 }
 
-/// Every surface commit; only the client's very first one matters here. That
-/// initial commit must be answered with a configure (or the client never
-/// maps) — and the size we put in it is the client's first real size hint.
-/// Answering `0,0` ("pick your own size") lets clients map at their
-/// remembered/preferred size — often larger than their tile, spilling across
-/// outputs, and some (e.g. browsers) then mishandle the immediate resize that
-/// follows on map. Instead, predict the tile this window will get — it joins
-/// the end of the active output's workspace, so `predict_tile_rect` simulates
-/// appending it to that workspace's split tree — and send that, so the first
-/// frame the client ever draws already fits.
-unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
+/// Every commit of a window's root surface: its opacity and border catch
+/// up, and the pointer looks again once it has a new size. An xdg window's
+/// very first commit must be answered with a configure (or the client never
+/// maps), and the size in it is the client's first real size hint
+/// (`first_configure`).
+pub(crate) unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
     let (_held, server) = Server::enter((*tl).server);
     // Surface buffers do not necessarily exist when the scene tree is first
@@ -557,7 +572,7 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     // The layout pass rechecked the pointer before clients redrew at their new
     // size; a cursor near a tile edge could have hit the old one. Look again
     // once this window really has. A Mod+drag owns the cursor until it ends.
-    let size = xdg_shell::window_box((*tl).xdg_toplevel);
+    let size = crate::window::window_box(tl);
     if let Some(size) = size.filter(|&size| size != (*tl).committed_size) {
         (*tl).committed_size = size;
         if server.grab == GrabMode::None {
@@ -565,10 +580,18 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
         }
     }
 
-    if !crate::xdg_shell::initial_commit((*tl).xdg_toplevel) {
-        return;
+    if crate::window::initial_commit(tl) {
+        first_configure(server, tl);
     }
+}
 
+/// Tell a window that hasn't mapped yet the size it will get, so its first
+/// frame already fits: answering `0,0` ("pick your own size") lets clients
+/// map at their remembered size, often larger than their tile, and some
+/// (browsers) then mishandle the resize that follows on map. A tile is
+/// predicted by appending it to the active workspace's split tree
+/// (`predict_tile_rect`).
+pub(crate) unsafe fn first_configure(server: &mut Server, tl: *mut Toplevel) {
     // Floating windows get the opposite treatment: no tiled states, and
     // either a 0,0 configure ("pick your own size" — dialogs and fixed-size
     // windows, whose natural size is the point) or the configured default
@@ -579,7 +602,7 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     if let Some(spec) = crate::scratchpad::claim(server, tl) {
         (*tl).floating = true;
         let (w, h) = crate::scratchpad::size(server, &spec);
-        wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
+        crate::window::set_size(tl, w, h);
         println!(
             "0xin: new window — scratchpad {}, initial configure {w}x{h}",
             spec.name
@@ -588,7 +611,7 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     }
     if floats_naturally(tl) {
         (*tl).floating = true;
-        wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, 0, 0);
+        crate::window::set_size(tl, 0, 0);
         println!("0xin: new window — floating, initial configure 0x0");
         return;
     }
@@ -603,16 +626,21 @@ unsafe extern "C" fn handle_commit(userdata: *mut c_void, _data: *mut c_void) {
     // Tiled state makes the size binding: without it this configure has
     // floating semantics, and clients with a remembered size (Firefox) may
     // use that instead of what we send.
-    crate::xdg_shell::set_tiled((*tl).xdg_toplevel, true);
-    wlr::wlr_xdg_toplevel_set_size((*tl).xdg_toplevel, w, h);
+    crate::window::set_tiled(tl, true);
+    crate::window::set_size(tl, w, h);
     println!("0xin: new window — initial configure {w}x{h}");
 }
 
-/// A window's surface became mapped: add it to the focused output's workspace,
-/// re-tile and focus it.
+/// A window's surface became mapped.
 unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
     let (_held, server) = Server::enter((*tl).server);
+    mapped(server, tl);
+}
+
+/// A window has content to show: add it to the focused output's workspace
+/// (or the one a rule picks), re-tile and focus it.
+pub(crate) unsafe fn mapped(server: &mut Server, tl: *mut Toplevel) {
     // Mapping is a final backstop after the client has attached its initial
     // buffer. Commits keep this updated for later buffer/subsurface changes.
     crate::scene::set_tree_opacity((*tl).scene_tree, server.config.window_opacity);
@@ -640,7 +668,7 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
         // Center it at the natural size the client just committed, above
         // the tiled windows.
         crate::scene::reparent_tree((*tl).scene_tree, server.tree_floating);
-        let (w, h) = xdg_shell::geometry((*tl).xdg_toplevel);
+        let (w, h) = crate::window::geometry(tl);
         place_floating(server, tl, w, h);
     }
     let mut a = active_workspace(server);
@@ -657,7 +685,7 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
             (*tl).floating = float;
             if float {
                 crate::scene::reparent_tree((*tl).scene_tree, server.tree_floating);
-                let (w, h) = xdg_shell::geometry((*tl).xdg_toplevel);
+                let (w, h) = crate::window::geometry(tl);
                 place_floating(server, tl, w, h);
             }
         }
@@ -712,15 +740,20 @@ unsafe extern "C" fn handle_map(userdata: *mut c_void, _data: *mut c_void) {
     );
     // A client may request fullscreen before it maps (e.g. launched with
     // --fullscreen); the request struct is meant to be checked on map.
-    if crate::xdg_shell::requested_fullscreen((*tl).xdg_toplevel) {
+    if crate::window::requested_fullscreen(tl) {
         set_fullscreen(server, tl, true);
     }
 }
 
-/// A window's surface was unmapped (hidden): drop it from the layout.
+/// A window's surface was unmapped (hidden).
 unsafe extern "C" fn handle_unmap(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
     let (_held, server) = Server::enter((*tl).server);
+    unmapped(server, tl);
+}
+
+/// A window has nothing to show any more: drop it from the layout.
+pub(crate) unsafe fn unmapped(server: &mut Server, tl: *mut Toplevel) {
     // Captured before `remove_window` frees the tracking that identifies it.
     let owner = server
         .workspaces
@@ -753,22 +786,35 @@ unsafe extern "C" fn handle_destroy(userdata: *mut c_void, _data: *mut c_void) {
     let tl = userdata as *mut Toplevel;
     let (_held, server) = Server::enter((*tl).server);
     // Remove every listener we put on this window before wlroots frees it.
-    wl::remove((*tl).commit_listener);
     wl::remove((*tl).map_listener);
     wl::remove((*tl).unmap_listener);
     wl::remove((*tl).destroy_listener);
     wl::remove((*tl).fullscreen_listener);
+    forget_surface(tl);
+    destroyed(server, tl);
+}
+
+/// Stop listening to the window's surfaces: commits, new subsurfaces, and
+/// each tracked subsurface's own 3 listeners, freeing its box. Done when
+/// the window goes rather than relying on each subsurface's own destroy to
+/// fire first (wlroots tears down a surface's subsurfaces along with it, in
+/// an order this code should not depend on).
+pub(crate) unsafe fn forget_surface(tl: *mut Toplevel) {
+    wl::remove((*tl).commit_listener);
     wl::remove((*tl).subsurface_listener);
-    // Each tracked subsurface's own 3 listeners, freeing its box — done here
-    // rather than relying on each subsurface's own destroy to fire first
-    // (wlroots tears down a surface's subsurfaces along with it, in an order
-    // this code should not depend on).
+    (*tl).commit_listener = ptr::null_mut();
+    (*tl).subsurface_listener = ptr::null_mut();
     for watch in (*tl).subsurface_watches.drain(..) {
         wl::remove((*watch).commit_listener);
         wl::remove((*watch).destroy_listener);
         wl::remove((*watch).new_subsurface_listener);
         drop(Box::from_raw(watch));
     }
+}
+
+/// The window is gone, its shell's listeners removed: drop it from the
+/// layout and free our tracking.
+pub(crate) unsafe fn destroyed(server: &mut Server, tl: *mut Toplevel) {
     crate::border::destroy((*tl).border);
     (*tl).border = ptr::null_mut();
     // Before remove_window: the focus it hands on to the next window would
@@ -821,8 +867,8 @@ unsafe fn window_record(
         (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
     };
     crate::lua::events::WindowRecord {
-        app_id: text(crate::xdg_shell::app_id((*tl).xdg_toplevel)),
-        title: text(crate::xdg_shell::title((*tl).xdg_toplevel)),
+        app_id: text(crate::window::app_id(tl)),
+        title: text(crate::window::title(tl)),
         // 1-based, matching how a config numbers workspaces everywhere else;
         // a special workspace has no number.
         workspace: (!special).then_some(workspace as i64 + 1),
