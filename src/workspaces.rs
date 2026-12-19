@@ -139,14 +139,20 @@ unsafe fn leave(server: &mut Server, id: usize) {
     }
 }
 
-/// Workspace `id` shows again, and has given focus: with
+/// Workspace `id` shows again under the pointer, and has given focus: with
 /// `focus_follows_mouse`, a window the hand moved the pointer onto while it
-/// was away gets focus once the pointer next moves (`cursor::screen_changed`).
-/// Not one shown for the first time (a new workspace, the special opening
-/// the first time): no hand has moved anything away from it yet.
+/// was away gets focus, as soon as the action is done and anything sliding
+/// has arrived (`cursor::settle`). Not one shown for the first time (a new
+/// workspace, the special opening the first time): no hand has moved
+/// anything away from it yet.
 unsafe fn shown_again(server: &mut Server, id: usize) {
     match server.workspaces.get(id).and_then(|ws| ws.hovered) {
-        Some(hovered) => crate::cursor::screen_changed(server.cursor, hovered),
+        Some(hovered) => {
+            crate::cursor::screen_changed(server.cursor, hovered);
+            if !server.later.is_null() {
+                crate::later::run(server.later, |server| crate::cursor::settle(server));
+            }
+        }
         None => crate::cursor::keep_focus(server.cursor),
     }
 }
@@ -527,13 +533,21 @@ pub(crate) unsafe fn focus_monitor(server: &mut Server, forward: bool) {
     let step = if forward { 1 } else { n - 1 };
     let target = order[(at + step) % n];
     let id = shown_on(server, target);
+    warp_into(server, target, id);
+    focus_windows_of(server, id);
+    eprintln!("0xin: focused output {}", server.outputs[target].name);
+}
+
+/// Take the pointer to output `out`, which shows workspace `id`: to the
+/// middle of the window it last had focused, the one that gets focus back,
+/// or to the output's middle when it shows no window or
+/// `cursor_follows_focus` is off.
+unsafe fn warp_into(server: &Server, out: usize, id: usize) {
     let ws = &server.workspaces[id];
     match ws.windows.get(ws.focused) {
         Some(&tl) if server.config.cursor_follows_focus => warp_to_window(server, tl),
-        _ => warp_to(server, target),
+        _ => warp_to(server, out),
     }
-    focus_windows_of(server, id);
-    eprintln!("0xin: focused output {}", server.outputs[target].name);
 }
 
 /// Move the cursor to the middle of output `out`, which makes it the focused
@@ -549,7 +563,8 @@ pub(crate) unsafe fn warp_to(server: &Server, out: usize) {
 
 /// Hyprland's `workspace N`: show workspace `id` on the output it belongs to
 /// — making it on the focused output if it does not exist — and focus it.
-/// When that is another output, focus and the cursor go there.
+/// When that is another output, focus goes there, and the cursor to the
+/// window that gets it (`warp_into`).
 pub(crate) unsafe fn focus(server: &mut Server, id: usize) {
     if server.outputs.is_empty() {
         return;
@@ -584,11 +599,16 @@ pub(crate) unsafe fn focus(server: &mut Server, id: usize) {
     server.outputs[target].workspace = id;
     crate::anim::slide(server, target, before, id);
     refresh(server);
-    if target != here {
-        warp_to(server, target);
-    }
     focus_windows_of(server, id);
-    shown_again(server, id);
+    if target == here {
+        shown_again(server, id);
+    } else {
+        // The pointer goes along, put there by us rather than by hand:
+        // what it lands on wasn't entered, and the keyboard's choice
+        // stands.
+        warp_into(server, target, id);
+        crate::cursor::keep_focus(server.cursor);
+    }
     eprintln!(
         "0xin: output {} -> workspace {}",
         server.outputs[target].name,

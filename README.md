@@ -742,9 +742,10 @@ window goes away (closed, a scratchpad hidden, sent to another workspace),
 focus falls to the window the pointer rests on, as in Hyprland, rather than to
 the next one in the workspace's list. When a workspace comes back (a switch,
 or the special workspace opening or closing), a window you moved the pointer
-onto while it was away gets focus the moment the mouse moves; one the pointer
-was already on when you left doesn't, so a window you picked with the keyboard
-keeps focus, as does one a key picks after the switch.
+onto while it was away gets focus straight away (once a sliding workspace has
+arrived), without waiting for the mouse to move; one the pointer was already on
+when you left doesn't, so a window you picked with the keyboard keeps focus, as
+does one a key picks after the switch.
 
 The other way round, `cursor_follows_focus = true` (the default) takes the
 pointer to the middle of the window a focus key picks (`focus`, `focus_next`,
@@ -754,6 +755,8 @@ covering the middle of a tile. `focus_monitor_next` and `focus_monitor_prev`
 (`Mod + Alt + Down/Up`) go from monitor to monitor in layout order, left to
 right and then top to bottom, wrapping round: the monitor's focused window gets
 focus, and the pointer goes to it, or to the monitor's middle when it shows none.
+Switching to a workspace that is on another monitor (`workspace N`) does the
+same.
 
 `Mod + left-drag` on a tiled window picks it out of its place. Drop it near an
 edge of another window and that window splits, the dragged one taking that side:

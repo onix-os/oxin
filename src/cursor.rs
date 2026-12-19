@@ -261,6 +261,46 @@ pub(crate) unsafe fn keep_focus(cursor: *mut wlr::wlr_cursor) {
     (*pointer(cursor)).screen_changed = None;
 }
 
+/// The screen changed under a resting pointer (`screen_changed`) and is
+/// done changing: with `focus_follows_mouse`, a window the hand moved the
+/// pointer onto while what now shows was away gets focus now, without
+/// waiting for the hand to move again. Over the window it was over when
+/// that was left, nothing changes. For once the action that changed the
+/// screen is done (it may still pick focus itself, `keep_focus`), and again
+/// as a slide ends: what is under the pointer during one isn't where it
+/// stays.
+pub(crate) unsafe fn settle(server: &mut Server) {
+    let p = pointer(server.cursor);
+    let seat = (*p).seat;
+    let Some((focused, hovered)) = (*p).screen_changed else {
+        return;
+    };
+    if !(*p).focus_follows_mouse
+        || (*seat).pointer_state.button_count > 0
+        || !server.slides.is_empty()
+    {
+        return;
+    }
+    (*p).screen_changed = None;
+    // A key that moved focus since has chosen, and that stands; so does a
+    // lock or layer surface holding the keyboard.
+    let now = (*seat).keyboard_state.focused_surface;
+    if now != focused
+        || (!now.is_null() && !crate::window::is_window(wlr::wlr_surface_get_root_surface(now)))
+    {
+        return;
+    }
+    let Some(surface) = surface_under(server.cursor) else {
+        return;
+    };
+    let root = wlr::wlr_surface_get_root_surface(surface);
+    if root == hovered || !crate::window::is_window(root) {
+        return;
+    }
+    crate::seat::keyboard_enter(seat, root);
+    crate::input::click_focus(server, root);
+}
+
 /// For the first hand movement since the screen changed under the pointer
 /// (`screen_changed`), with keyboard focus still where that left it: the
 /// window the pointer was over when what now shows was last left, to count

@@ -864,6 +864,9 @@ pub(crate) unsafe fn tick(server: &mut Server, now: Instant) {
     // where they were going (as `refresh` does, and not during a grab).
     if arrived_any && server.grab == GrabMode::None {
         crate::cursor::rebase(server.cursor);
+        // And a window the hand moved the pointer onto while what slid in
+        // was away gets focus now (`workspaces::shown_again`).
+        crate::cursor::settle(server);
     }
 }
 

@@ -296,6 +296,7 @@ fn main() {
             focused_tl: std::ptr::null_mut(),
             scratchpad_hidden: Vec::new(),
             scratchpad_spawning: Vec::new(),
+            later: ptr::null_mut(),
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
             closing: Vec::new(),
@@ -316,6 +317,7 @@ fn main() {
         // What handlers wlroots calls in the middle of our own code leave for
         // once the current event is done.
         let later = later::new(server_ptr as *mut Server, server.event_loop);
+        server.later = later;
         // Focused clients use the standard text-input-v3 protocol to request
         // whichever OSK the profile configured (wvkbd today, replaceable later).
         text_input::setup(display, seat, later);

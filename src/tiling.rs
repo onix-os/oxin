@@ -545,6 +545,7 @@ pub(crate) mod tests {
             focused_tl: ptr::null_mut(),
             scratchpad_hidden: Vec::new(),
             scratchpad_spawning: Vec::new(),
+            later: ptr::null_mut(),
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
             closing: Vec::new(),

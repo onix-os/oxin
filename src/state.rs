@@ -178,6 +178,8 @@ pub(crate) struct Server {
     /// Scratchpads spawned whose window has not mapped yet, and when: a
     /// second toggle in that time would otherwise start a second copy.
     pub(crate) scratchpad_spawning: Vec<(String, std::time::Instant)>,
+    /// Work for once the current event is done (`crate::later`).
+    pub(crate) later: *mut crate::later::Later,
     /// keyboard-shortcuts-inhibit-v1's requests (src/shortcuts_inhibit.rs).
     pub(crate) shortcuts_inhibit: *mut wlr::wlr_keyboard_shortcuts_inhibit_manager_v1,
     /// Whether keys passing through to the focused window was last reported
