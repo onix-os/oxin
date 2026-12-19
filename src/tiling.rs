@@ -22,6 +22,21 @@ pub(crate) unsafe fn refresh(server: &mut Server) {
             crate::scene::set_rect_enabled(o.dim, o.special_shown);
         }
     }
+    // Each layer surface in the tree its layer paints in: an output's bars
+    // over its special workspace while that is open, so they can still be
+    // used; a surface that changed layer into its new one.
+    for &ls in &server.layers {
+        let l = &*ls;
+        let tree = (*l.scene_ls).tree;
+        let want = crate::layer_shell::tree_for(
+            server,
+            (*l.wlr_layer_surface).pending.layer,
+            l.wlr_output,
+        );
+        if !tree.is_null() && (*tree).node.parent != want {
+            crate::scene::reparent_tree(tree, want);
+        }
+    }
     // A window is visible iff its workspace is currently shown on some output
     // (an open special workspace too).
     for (wi, ws) in server.workspaces.iter() {
@@ -481,6 +496,7 @@ pub(crate) mod tests {
             tree_special_dim: ptr::null_mut(),
             tree_special_normal: ptr::null_mut(),
             tree_special_floating: ptr::null_mut(),
+            tree_special_top: ptr::null_mut(),
             tree_special_fullscreen: ptr::null_mut(),
             tree_layer_overlay: ptr::null_mut(),
             tree_session_lock: ptr::null_mut(),

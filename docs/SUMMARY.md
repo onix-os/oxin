@@ -52,3 +52,4 @@
 - [Stage 39 — Windows Open and Close in the Rain](phases/stage-39-rain.md)
 - [Stage 40 — Open and Close Styles from kine](phases/stage-40-kine-styles.md)
 - [Stage 41 — Windows Burn and Dissolve](phases/stage-41-ember-dissolve.md)
+- [Stage 42 — Bars over the Special Workspace](phases/stage-42-special-bars.md)

@@ -83,12 +83,16 @@ pub(crate) struct Server {
     /// out of here as they enter/leave fullscreen.
     pub(crate) tree_fullscreen: *mut wlr::wlr_scene_tree,
     /// Special workspaces (`crate::workspaces`), over everything their output
-    /// shows, bars and fullscreen windows included, but under overlay: first
-    /// each output's dim rect, then their tiled, floating and fullscreen
-    /// windows, each above the last.
+    /// shows, fullscreen windows included, but under overlay: first each
+    /// output's dim rect, then their tiled and floating windows, then the
+    /// bars (layer-shell top) of each output whose special workspace is open,
+    /// so they can still be used there (`tree_special_top`), then their
+    /// fullscreen windows, which cover those bars as any fullscreen window
+    /// does.
     pub(crate) tree_special_dim: *mut wlr::wlr_scene_tree,
     pub(crate) tree_special_normal: *mut wlr::wlr_scene_tree,
     pub(crate) tree_special_floating: *mut wlr::wlr_scene_tree,
+    pub(crate) tree_special_top: *mut wlr::wlr_scene_tree,
     pub(crate) tree_special_fullscreen: *mut wlr::wlr_scene_tree,
     pub(crate) tree_layer_overlay: *mut wlr::wlr_scene_tree,
     pub(crate) tree_session_lock: *mut wlr::wlr_scene_tree,

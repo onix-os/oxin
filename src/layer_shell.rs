@@ -31,13 +31,7 @@ pub(crate) unsafe extern "C" fn handle_new_layer_surface(userdata: *mut c_void, 
 
     // Set by get_layer_surface itself, so already valid here.
     let layer = (*ls).pending.layer;
-    let tree = match layer {
-        0 => server.tree_layer_bg,
-        1 => server.tree_layer_bottom,
-        3 => server.tree_layer_overlay,
-        _ => server.tree_layer_top, // 2 (top), and any unknown value
-    };
-    let scene_ls = wlr::wlr_scene_layer_surface_v1_create(tree, ls);
+    let scene_ls = wlr::wlr_scene_layer_surface_v1_create(tree_for(server, layer, wlr_output), ls);
     // Its popups (a bar's menus) need scene nodes of their own. A menu from a
     // background/bottom surface drops over the windows, so it is lifted into
     // the top layer; top and overlay menus already paint above them.
@@ -65,6 +59,33 @@ pub(crate) unsafe extern "C" fn handle_new_layer_surface(userdata: *mut c_void, 
     (*lsurf).destroy_listener = wl::listen(&mut (*ls).events.destroy, handle_layer_destroy, ud);
 
     server.layers.push(lsurf);
+}
+
+/// The scene tree a layer surface on `layer` and `output` paints in. A bar
+/// (the top layer) goes over its output's special workspace while that is
+/// open, so it can still be used there, but under the special's fullscreen
+/// windows; otherwise under every fullscreen window
+/// (`Server::tree_special_top`). `tiling::refresh` keeps each surface in its
+/// tree as that changes.
+pub(crate) unsafe fn tree_for(
+    server: &Server,
+    layer: u32,
+    output: *mut wlr::wlr_output,
+) -> *mut wlr::wlr_scene_tree {
+    match layer {
+        0 => server.tree_layer_bg,
+        1 => server.tree_layer_bottom,
+        3 => server.tree_layer_overlay,
+        // 2 (top), and any unknown value.
+        _ if server
+            .outputs
+            .iter()
+            .any(|o| o.wlr_output == output && o.special_shown) =>
+        {
+            server.tree_special_top
+        }
+        _ => server.tree_layer_top,
+    }
 }
 
 /// Re-arrange the layer surface's output whenever one of its lifecycle events

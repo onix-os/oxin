@@ -393,8 +393,11 @@ same from a script or a bar.
 
 Every monitor has a special workspace, like Hyprland's `special` but one per
 monitor. `Mod + A` opens it over whatever that monitor shows, which stays in view
-behind it, dimmed, and closes it again. Bars and fullscreen windows dim too: it
-sits over everything but the lock screen and overlays. While it is open it is
+behind it, dimmed, and closes it again. Fullscreen windows dim too: it sits over
+everything but bars, the lock screen and overlays. A bar (on layer-shell's top
+layer, as most are) stays over it, not dimmed, and it and its menus can be used
+there; a fullscreen window in the special workspace covers it, as any fullscreen
+window covers bars. While it is open it is
 where you work on that monitor: new windows open in it, and focus, moves,
 fullscreen and solo act in it. The dimmed windows behind it can't be clicked until
 it closes. Switching that monitor to another workspace closes it.

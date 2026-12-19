@@ -197,6 +197,9 @@ fn main() {
         let tree_special_dim = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_special_normal = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_special_floating = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+        // An output's bars while its special workspace is open: over that,
+        // under its fullscreen windows.
+        let tree_special_top = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_special_fullscreen = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         let tree_layer_overlay = wlr::wlr_scene_tree_create(&mut (*scene).tree);
         // What an app drags (`dnd`) shows over everything, bar the lock.
@@ -247,6 +250,7 @@ fn main() {
             tree_special_dim,
             tree_special_normal,
             tree_special_floating,
+            tree_special_top,
             tree_special_fullscreen,
             tree_layer_overlay,
             tree_session_lock,
