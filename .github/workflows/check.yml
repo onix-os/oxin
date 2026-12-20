@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      # The flake's devshell is the one environment with wlroots 0.19 and the
+      # The flake's devshell is the one environment with wlroots 0.20 and the
       # pinned toolchain (rustfmt and clippy included) together.
       - uses: cachix/install-nix-action@v31
       - name: Enter the devshell

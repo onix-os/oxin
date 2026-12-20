@@ -1,6 +1,6 @@
 //! Build script: the FFI pipeline for 0xin.
 //!
-//! 1. Locate wlroots 0.19 + wayland-server via pkg-config (emits linker flags).
+//! 1. Locate wlroots 0.20 + wayland-server via pkg-config (emits linker flags).
 //! 2. Generate the protocol server headers wlroots' own headers #include
 //!    (xdg-shell and others) with wayland-scanner: they aren't system headers.
 //! 3. Run bindgen over wrapper.h: everything of wlroots, libwayland and
@@ -15,10 +15,10 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
     // 1. Find the libraries. `.probe()` returns include paths AND prints the
-    //    cargo directives that link `-lwlroots-0.19` / `-lwayland-server`.
+    //    cargo directives that link `-lwlroots-0.20` / `-lwayland-server`.
     let wlroots = pkg_config::Config::new()
-        .probe("wlroots-0.19")
-        .expect("wlroots-0.19 not found via pkg-config");
+        .probe("wlroots-0.20")
+        .expect("wlroots-0.20 not found via pkg-config");
     let wayland = pkg_config::Config::new()
         .probe("wayland-server")
         .expect("wayland-server not found via pkg-config");

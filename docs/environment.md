@@ -8,14 +8,14 @@ version it was developed against.
 ## System dependencies
 
 ```
-wlroots0.19 wayland wayland-protocols libxkbcommon libinput libdrm seatd mesa pixman pkgconf clang
+wlroots0.20 wayland wayland-protocols libxkbcommon libinput libdrm seatd mesa pixman pkgconf clang
 libxcb xcb-util-wm xorg-xwayland
 ```
 
-The version that matters most is **wlroots**: 0xin targets wlroots **0.19**
-specifically (Arch package `wlroots0.19`, pkg-config name `wlroots-0.19`).
+The version that matters most is **wlroots**: 0xin targets wlroots **0.20**
+specifically (Arch package `wlroots0.20`, pkg-config name `wlroots-0.20`).
 wlroots' API moves between minor versions, so this pin isn't cosmetic —
-`build.rs` resolves flags via `pkg-config wlroots-0.19` rather than a bare
+`build.rs` resolves flags via `pkg-config wlroots-0.20` rather than a bare
 `wlroots`, and every wlroots header requires `-DWLR_USE_UNSTABLE` defined or
 it expands to `#error` (wlroots treats most of its own API as unstable by
 design; the flag is an explicit "I know" acknowledgement, not a mistake to
@@ -102,10 +102,10 @@ aarch64 target), `rust-overlay` for the toolchain, and the version read out of
   `/api/v1/crates/<crate>/<version>/download` with a 403, and nixpkgs only switched
   crate fetching to the `static.crates.io` CDN after the revision oslo pins. Against
   an older nixpkgs the build cannot vendor its dependencies at all. The revision here
-  carries that fix and still has wlroots 0.19.3 — the same version Arch ships.
+  carries that fix and has wlroots 0.20.2, the series Arch ships (0.20.3).
 
 `buildInputs` is short, and there is one entry per pkg-config module `build.rs`
-probes: `wlroots-0.19`, `wayland-server`, `xkbcommon`, `libdrm`, `pixman-1`, `glesv2`
+probes: `wlroots-0.20`, `wayland-server`, `xkbcommon`, `libdrm`, `pixman-1`, `glesv2`
 and `egl`, plus `wayland-protocols` for its `pkgdatadir`, and `libxcb` and
 `libxcb-wm` for the xcb headers `<wlr/xwayland.h>` includes (`xcb`, `xcb-icccm`,
 `xcb-ewmh`; headers only, nothing more is linked). Xwayland itself needs no entry:
@@ -187,7 +187,7 @@ rather than stylistic. The reference phone is musl, so a glibc build cannot run 
 and the phone cannot build 0xin itself:
 
 ```
-$ apk add --simulate wlroots0.19-dev      # on postmarketOS with systemd
+$ apk add --simulate wlroots0.20-dev      # on postmarketOS with systemd
 ERROR: unable to select packages:
   elogind-dev-255.24-r0:
     conflicts: systemd-dev-261.2-r0
@@ -197,7 +197,7 @@ ERROR: unable to select packages:
 Alpine's `libseat-dev` is built against elogind, so on a systemd postmarketOS the whole
 `-dev` chain is uninstallable. A clean Alpine has no `systemd-dev` and no conflict, which
 is why the build happens in CI and the device gets a binary. The *runtime* is unaffected:
-`apk add wlroots0.19` resolves cleanly, so the released binary runs natively.
+`apk add wlroots0.20` resolves cleanly, so the released binary runs natively.
 
 Unlike [oslo](https://github.com/termworks/oslo)'s release workflow, this one does not
 assert the binary is static — a compositor links wlroots, EGL, libinput and libseat

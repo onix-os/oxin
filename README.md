@@ -2,7 +2,7 @@
 
 **A from-scratch tiling Wayland compositor, written in Rust on top of [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots).**
 
-0xin is a personal, learning-first compositor built directly on wlroots 0.19 rather
+0xin is a personal, learning-first compositor built directly on wlroots 0.20 rather
 than on top of any desktop. It's a **dynamic tiling** compositor — windows are arranged
 automatically to fill the screen instead of floating and overlapping.
 
@@ -109,7 +109,7 @@ In short: **wlroots = mechanism, 0xin = policy.** See
 Built and run on **Arch Linux**. System dependencies:
 
 ```
-wlroots0.19 wayland wayland-protocols libxkbcommon libinput libdrm seatd mesa pixman pkgconf clang
+wlroots0.20 wayland wayland-protocols libxkbcommon libinput libdrm seatd mesa pixman pkgconf clang
 libxcb xcb-util-wm xorg-xwayland
 ```
 
@@ -176,7 +176,7 @@ compiler.
 
 ```sh
 nix build     # the compositor, 0xinctl, and a wayland-sessions entry
-nix develop   # wlroots 0.19, clang and the pinned toolchain, then cargo
+nix develop   # wlroots 0.20, clang and the pinned toolchain, then cargo
 nix flake check
 ```
 

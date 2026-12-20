@@ -40,7 +40,7 @@ jobs:
       #
       # The reference phone (Fairphone 5, postmarketOS) is musl, so a glibc build cannot
       # run there. It also cannot build 0xin *itself*: on postmarketOS with systemd,
-      # `wlroots0.19-dev` pulls `libseat-dev`, which pulls `elogind-dev`, which conflicts
+      # `wlroots0.20-dev` pulls `libseat-dev`, which pulls `elogind-dev`, which conflicts
       # with the installed `systemd-dev` — an Alpine packaging conflict with no
       # workaround on the device. A clean Alpine has no systemd-dev and no conflict, so
       # the binary gets built here instead.
@@ -50,7 +50,7 @@ jobs:
       #
       # `clang-dev` is what bindgen needs; it pulls `clang*-libclang` (the actual
       # libclang.so) on its own. `wayland-dev` is what owns `wayland-scanner`.
-      # `libinput-dev` and `libseat-dev` arrive with `wlroots0.19-dev`. `libxcb-dev` and
+      # `libinput-dev` and `libseat-dev` arrive with `wlroots0.20-dev`. `libxcb-dev` and
       # `xcb-util-wm-dev` have the headers <wlr/xwayland.h> includes (src/xwayland.rs).
       - uses: jirutka/setup-alpine@v1
         with:
@@ -60,7 +60,7 @@ jobs:
             cargo
             pkgconf
             clang-dev
-            wlroots0.19-dev
+            wlroots0.20-dev
             wayland-dev
             wayland-protocols
             libxkbcommon-dev

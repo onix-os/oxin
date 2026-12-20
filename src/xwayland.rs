@@ -85,15 +85,12 @@ pub(crate) unsafe fn set_cursor(server: &Server) {
     let Some(image) = crate::cursor::arrow_image(server.cursor) else {
         return;
     };
-    let i = &*image;
+    // wlroots copies it, or holds on to it until Xwayland is up.
     wlr::wlr_xwayland_set_cursor(
         (*server.xwayland).wlr,
-        i.buffer,
-        i.width * 4,
-        i.width,
-        i.height,
-        i.hotspot_x as i32,
-        i.hotspot_y as i32,
+        wlr::wlr_xcursor_image_get_buffer(image),
+        (*image).hotspot_x as i32,
+        (*image).hotspot_y as i32,
     );
 }
 

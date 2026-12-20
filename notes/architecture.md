@@ -42,7 +42,7 @@ This is the first place Rust reads wlroots struct *insides*: `build.rs` allowlis
 the scene/output/damage types with their real layouts, so the "structs live in C"
 rule above no longer holds for them. Two private `wlr_scene_buffer` fields are read
 (`texture`, `buffer_width/height`, for 0xin's own buffers once wlroots has drawn and
-released them) — a deliberate dependency on wlroots 0.19's layout.
+released them) — a deliberate dependency on wlroots 0.20's layout.
 
 wlroots draws instead (via `oxide_scene_output_render`) when the renderer isn't
 GLES2, when a fullscreen window fills the output (keeps direct scanout), when

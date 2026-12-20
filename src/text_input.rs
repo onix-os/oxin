@@ -42,7 +42,7 @@ pub(crate) unsafe fn setup(
         enabled: false,
     }));
     wl::listen(
-        &mut (*manager).events.text_input,
+        &mut (*manager).events.new_text_input,
         handle_new_text_input,
         all as *mut c_void,
     );

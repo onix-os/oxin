@@ -6,7 +6,7 @@
     # nixpkgs switching crate downloads to the static.crates.io CDN, and crates.io's API
     # now answers every download with a 403 (rust-lang/crates.io#13482), so a build
     # against that revision cannot vendor its dependencies at all. This one carries the
-    # fix and still has wlroots 0.19.3 — the exact version the Arch build uses.
+    # fix and has wlroots 0.20.2, the series Arch ships (0.20.3).
     nixpkgs.url = "github:NixOS/nixpkgs?rev=e5ead30d0824debba629dcf0720abeddee57b7d6";
     flake-utils.url = "github:numtide/flake-utils";
     rust-overlay.url = "github:oxalica/rust-overlay";
@@ -88,7 +88,7 @@
           # libdisplay-info, …) is pulled in by wlroots and needs no entry — see `ldd`
           # on a built binary.
           buildInputs = [
-            pkgs.wlroots_0_19
+            pkgs.wlroots_0_20
             pkgs.wayland
             pkgs.wayland-protocols
             pkgs.libxkbcommon

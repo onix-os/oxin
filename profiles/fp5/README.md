@@ -14,13 +14,13 @@ session wrapper.
 ## Installing
 
 **The phone cannot build 0xin.** On postmarketOS with systemd,
-`wlroots0.19-dev` pulls `libseat-dev`, which pulls `elogind-dev`, which
+`wlroots0.20-dev` pulls `libseat-dev`, which pulls `elogind-dev`, which
 conflicts with the installed `systemd-dev` — an Alpine packaging conflict with
 no workaround on the device. The runtime is fine, so the compositor comes from
 a release build instead:
 
 ```sh
-sudo apk add wlroots0.19          # once; pulls libliftoff, no conflict
+sudo apk add wlroots0.20          # once; pulls libliftoff, no conflict
 
 curl -LO https://github.com/onix-os/oxin/releases/latest/download/0xin-linux-arm64-musl.tar.gz
 tar xzf 0xin-linux-arm64-musl.tar.gz

@@ -462,7 +462,7 @@ unsafe fn texture_of(
         // a fallback) and, as it does with buffers it doesn't get from a
         // client, kept only its own upload and let the buffer go. That
         // texture and size are private to wlr_scene_buffer: a deliberate
-        // dependency on wlroots 0.19's layout, read from its headers.
+        // dependency on wlroots 0.20's layout, read from its headers.
         let private = &(*sb).WLR_PRIVATE;
         (
             private.texture,
