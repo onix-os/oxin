@@ -62,6 +62,9 @@ automatically to fill the screen instead of floating and overlapping.
   decoration, so clients don't draw their own title bar/border: bare, borderless windows.
 - **Screenshots/screen recording** (`wlr-screencopy-unstable-v1` + `xdg-output`) — tools
   like `grim` and `wf-recorder` capture 0xin's real composited output directly.
+- **Sharing one window** (`ext-foreign-toplevel-list-v1` + `ext-image-copy-capture`'s
+  toplevel source) — Discord, OBS or `grim -T` capture a single window, through the
+  portal or directly.
 - **Remote desktops get the keyboard** (`keyboard-shortcuts-inhibit-unstable-v1`) — an
   RDP/VNC viewer or VM window that grabs the keyboard (Remmina, FreeRDP's SDL client)
   gets Super and every 0xin chord while focused; `Ctrl+Alt+Escape` gives them back.
@@ -471,6 +474,9 @@ The portal picks what to share with you. An app that asks for a monitor only get
 gets a list of monitors and windows in a dmenu-style menu instead: the first of
 `wmenu`, `wofi`, `rofi`, `bemenu`, `mew` and `fuzzel` that is installed. With none of
 them, no picker shows at all. On NixOS, `programs.oxin.enable` sets the portals up.
+
+A shared window is that window alone, without its border or whatever overlaps it,
+and it keeps being shared on a workspace out of sight. Its menus aren't in it.
 
 ### Remote desktop
 

@@ -19,7 +19,7 @@ pub(crate) fn new_toplevel(
     shell: Shell,
     scene_tree: *mut wlr::wlr_scene_tree,
 ) -> *mut Toplevel {
-    Box::into_raw(Box::new(Toplevel {
+    let tl = Box::into_raw(Box::new(Toplevel {
         server,
         shell,
         scene_tree,
@@ -42,7 +42,11 @@ pub(crate) fn new_toplevel(
         shell_listeners: Vec::new(),
         border: ptr::null_mut(),
         anim: Default::default(),
-    }))
+        capture: Default::default(),
+    }));
+    // SAFETY: just made, and its shell's object exists.
+    unsafe { crate::window_capture::created(tl) };
+    tl
 }
 
 /// A client created an application window (toplevel).
@@ -652,6 +656,7 @@ pub(crate) unsafe fn mapped(server: &mut Server, tl: *mut Toplevel) {
     // Mapping is a final backstop after the client has attached its initial
     // buffer. Commits keep this updated for later buffer/subsurface changes.
     crate::scene::set_tree_opacity((*tl).scene_tree, server.config.window_opacity);
+    crate::window_capture::mapped(server, tl);
     if server.outputs.is_empty() {
         return; // no monitor to place it on yet
     }
@@ -762,6 +767,7 @@ unsafe extern "C" fn handle_unmap(userdata: *mut c_void, _data: *mut c_void) {
 
 /// A window has nothing to show any more: drop it from the layout.
 pub(crate) unsafe fn unmapped(server: &mut Server, tl: *mut Toplevel) {
+    crate::window_capture::unmapped(tl);
     // Captured before `remove_window` frees the tracking that identifies it.
     let owner = server
         .workspaces
@@ -824,6 +830,7 @@ pub(crate) unsafe fn forget_surface(tl: *mut Toplevel) {
 /// The window is gone, its shell's listeners removed: drop it from the
 /// layout and free our tracking.
 pub(crate) unsafe fn destroyed(server: &mut Server, tl: *mut Toplevel) {
+    crate::window_capture::destroyed(tl);
     crate::border::destroy((*tl).border);
     (*tl).border = ptr::null_mut();
     // Before remove_window: the focus it hands on to the next window would

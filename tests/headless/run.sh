@@ -37,7 +37,7 @@ if [ -z "${OXIN_BIN:-}" ]; then
 fi
 
 # Clients and tools from nixpkgs (none of them need to be installed).
-for pkg in foot grim wlrctl wtype swaybg swaylock gtk3.dev wlopm wl-clipboard slurp; do
+for pkg in foot grim wlrctl wtype swaybg swaylock gtk3.dev wlopm wl-clipboard slurp lswt; do
     path=$(nix build --no-link --print-out-paths "nixpkgs#$pkg" 2>/dev/null | tail -1)
     [ -n "$path" ] || { echo "cannot get nixpkgs#$pkg" >&2; exit 1; }
     PATH="$path/bin:$PATH"

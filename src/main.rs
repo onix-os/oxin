@@ -57,6 +57,7 @@ mod touch;
 mod touchpad;
 mod wallpaper;
 mod window;
+mod window_capture;
 mod wl;
 mod workspaces;
 mod xdg_shell;
@@ -310,6 +311,7 @@ fn main() {
             scratchpad_spawning: Vec::new(),
             later: ptr::null_mut(),
             xwayland: ptr::null_mut(),
+            window_list: ptr::null_mut(),
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
             closing: Vec::new(),
@@ -440,6 +442,8 @@ fn main() {
         // server, a clipboard manager, wl-clipboard: a virtual pointer, the
         // clipboard without focus (data-control), and ext-image-copy-capture.
         remote_access::setup(display, cursor);
+        // And of one window at a time, which needs the windows listed.
+        server.window_list = window_capture::setup(&server);
 
         // xdg-output: without this, screenshot tools can't learn each
         // output's logical position/size (grim fails with a 0x0 capture) —

@@ -470,6 +470,7 @@ pub(crate) mod tests {
             shell_listeners: Vec::new(),
             border: ptr::null_mut(),
             anim: Default::default(),
+            capture: Default::default(),
         }))
     }
 
@@ -549,6 +550,7 @@ pub(crate) mod tests {
             scratchpad_spawning: Vec::new(),
             later: ptr::null_mut(),
             xwayland: ptr::null_mut(),
+            window_list: ptr::null_mut(),
             shortcuts_inhibit: std::ptr::null_mut(),
             pass_keys_reported: false,
             closing: Vec::new(),

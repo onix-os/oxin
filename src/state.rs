@@ -187,6 +187,9 @@ pub(crate) struct Server {
     /// X11 apps' way in, or null with `oxin.xwayland = false` or no
     /// Xwayland (`crate::xwayland`).
     pub(crate) xwayland: *mut crate::xwayland::Xwayland,
+    /// ext-foreign-toplevel-list: the shown windows, for clients that pick
+    /// one to share (`crate::window_capture`). Null if wlroots couldn't.
+    pub(crate) window_list: *mut wlr::wlr_ext_foreign_toplevel_list_v1,
     /// keyboard-shortcuts-inhibit-v1's requests (src/shortcuts_inhibit.rs).
     pub(crate) shortcuts_inhibit: *mut wlr::wlr_keyboard_shortcuts_inhibit_manager_v1,
     /// Whether keys passing through to the focused window was last reported
@@ -434,6 +437,8 @@ pub(crate) struct Toplevel {
     pub(crate) border: *mut crate::border::Border,
     /// Its glide to a new place, if it is on one (`crate::anim`).
     pub(crate) anim: crate::anim::WindowAnim,
+    /// Its listing and capture, for sharing it (`crate::window_capture`).
+    pub(crate) capture: crate::window_capture::Capture,
 }
 
 /// One subsurface of a window, watched so its own commits reapply the
