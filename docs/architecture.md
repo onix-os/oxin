@@ -118,6 +118,7 @@ input, gestures included; `src/libinput.rs` what a touchpad is set to
 | `src/libinput.rs`        | Touchpad settings (`oxin.touchpad`): tapping, scrolling, clicking, speed, through libinput |
 | `src/wl.rs`              | Listening to wlroots signals; event-loop fd and timer sources       |
 | `src/later.rs`           | Work a handler leaves for once the current event is done            |
+| `src/session_env.rs`     | Telling D-Bus and systemd where the session is, for the portals screen sharing goes through (`dist/0xin-portals.conf`) |
 | `src/anim.rs`            | Animations: the clock, windows gliding, opening and closing, workspaces sliding; the springs, finger tracking, the clock, and how each open and close style (fade, rain, crt, ember, dissolve) looks come from [kine](https://github.com/sn3rt/kine), the animation crate 0xin shares with forn and krax |
 | `build.rs`, `wrapper.h`  | The FFI pipeline: pkg-config, wayland-scanner, bindgen              |
 

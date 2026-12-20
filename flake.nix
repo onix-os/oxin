@@ -117,6 +117,7 @@
           # not three copies to drift apart.
           postInstall = ''
             install -Dm444 dist/0xin.desktop "$out/share/wayland-sessions/0xin.desktop"
+            install -Dm444 dist/0xin-portals.conf "$out/share/xdg-desktop-portal/0xin-portals.conf"
           '';
 
           # A compositor can't be started in a sandbox with no seat, no GPU and no display,
@@ -128,6 +129,7 @@
             test -x "$out/bin/0xin"
             test -x "$out/bin/0xinctl"
             test -f "$out/share/wayland-sessions/0xin.desktop"
+            test -f "$out/share/xdg-desktop-portal/0xin-portals.conf"
 
             # 0xinctl with no arguments prints its usage and exits 2 without touching the
             # control socket (src/bin/0xinctl.rs) — the one thing here that actually runs.

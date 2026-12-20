@@ -53,11 +53,13 @@ install: build
 	install -Dm755 $(BUILT)/0xin $(BINDIR)/0xin
 	install -Dm755 $(BUILT)/0xinctl $(BINDIR)/0xinctl
 	install -Dm644 dist/0xin.desktop $(SHAREDIR)/wayland-sessions/0xin.desktop
+	install -Dm644 dist/0xin-portals.conf $(SHAREDIR)/xdg-desktop-portal/0xin-portals.conf
 
 uninstall:
 	rm -f $(BINDIR)/0xin
 	rm -f $(BINDIR)/0xinctl
 	rm -f $(SHAREDIR)/wayland-sessions/0xin.desktop
+	rm -f $(SHAREDIR)/xdg-desktop-portal/0xin-portals.conf
 
 clean:
 	$(CARGO) clean

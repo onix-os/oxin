@@ -72,6 +72,17 @@ in
     # display manager list "0xin" as a session to log into.
     services.displayManager.sessionPackages = [ cfg.package ];
 
+    # Screen sharing and screenshots go through xdg-desktop-portal. Its wlroots
+    # backend captures through the protocols 0xin offers, and the package's
+    # share/xdg-desktop-portal/0xin-portals.conf says to use it in a 0xin session;
+    # file pickers and the rest go to the GTK one.
+    xdg.portal = {
+      enable = mkDefault true;
+      wlr.enable = mkDefault true;
+      extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
+      configPackages = [ cfg.package ];
+    };
+
     environment.etc =
       lib.optionalAttrs (cfg.config != null) {
         "xdg/0xin/init.lua".text = cfg.config;

@@ -126,7 +126,7 @@ jobs:
         run: |
           mkdir -p "${{ matrix.artifact }}"
           cp target/release/0xin target/release/0xinctl "${{ matrix.artifact }}/"
-          cp dist/0xin.desktop dist/install.sh "${{ matrix.artifact }}/"
+          cp dist/0xin.desktop dist/0xin-portals.conf dist/install.sh "${{ matrix.artifact }}/"
           chmod +x "${{ matrix.artifact }}/install.sh"
           tar -czf "${{ matrix.artifact }}.tar.gz" "${{ matrix.artifact }}"
           sha256sum "${{ matrix.artifact }}.tar.gz" > "${{ matrix.artifact }}.tar.gz.sha256"

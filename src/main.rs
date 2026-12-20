@@ -44,6 +44,7 @@ mod render;
 mod scene;
 mod scratchpad;
 mod seat;
+mod session_env;
 mod session_lock;
 mod shortcuts_inhibit;
 mod state;
@@ -456,8 +457,12 @@ fn main() {
         // Clients we spawn should talk to *us*, not the host compositor. (Our
         // own backend already connected to the host before this point.)
         env::set_var("WAYLAND_DISPLAY", &socket);
+        session_env::name_desktop();
         // X11 apps too: an X display of our own, DISPLAY naming it.
         xwayland::setup(&mut server, server_ptr as *mut Server, display, compositor);
+        // And what D-Bus and systemd start (the portals screen sharing goes
+        // through), when this is the session.
+        session_env::pass_on(!session.is_null());
 
         if let Err(error) = control::setup(&mut server, event_loop, server_ptr) {
             eprintln!("0xin: control socket disabled: {error}");

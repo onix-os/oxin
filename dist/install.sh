@@ -14,6 +14,8 @@ dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 install -Dm755 "$dir/0xin" "$DESTDIR$PREFIX/bin/0xin"
 install -Dm755 "$dir/0xinctl" "$DESTDIR$PREFIX/bin/0xinctl"
 install -Dm644 "$dir/0xin.desktop" "$DESTDIR$PREFIX/share/wayland-sessions/0xin.desktop"
+install -Dm644 "$dir/0xin-portals.conf" "$DESTDIR$PREFIX/share/xdg-desktop-portal/0xin-portals.conf"
 
 echo "0xin and 0xinctl installed to $DESTDIR$PREFIX/bin"
 echo "session entry installed to $DESTDIR$PREFIX/share/wayland-sessions"
+echo "portal choice installed to $DESTDIR$PREFIX/share/xdg-desktop-portal"

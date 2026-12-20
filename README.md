@@ -453,6 +453,25 @@ with a larger scale, so it looks soft there. And X11 apps can read each other's
 keystrokes and windows, as they always could under X: run what you don't trust as a
 Wayland app.
 
+### Screen sharing
+
+Apps share the screen (Discord, a browser in a video call, OBS) and take screenshots
+through xdg-desktop-portal, whose wlroots backend captures through the standard
+protocols 0xin offers. 0xin ships `share/xdg-desktop-portal/0xin-portals.conf`, which
+picks that backend in a 0xin session, and when it is the session (not nested) it
+hands `WAYLAND_DISPLAY`, `DISPLAY` and `XDG_CURRENT_DESKTOP=0xin` on to D-Bus and
+systemd at startup, so the portal finds it. What it needs installed:
+
+```sh
+pacman -S xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk slurp
+```
+
+The portal picks what to share with you. An app that asks for a monitor only gets
+`slurp`: click the monitor. One that offers windows too, as Discord and browsers do,
+gets a list of monitors and windows in a dmenu-style menu instead: the first of
+`wmenu`, `wofi`, `rofi`, `bemenu`, `mew` and `fuzzel` that is installed. With none of
+them, no picker shows at all. On NixOS, `programs.oxin.enable` sets the portals up.
+
 ### Remote desktop
 
 The remote machine doesn't matter: Windows, an Ubuntu desktop (GNOME's built-in
