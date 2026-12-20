@@ -125,6 +125,7 @@ unsafe fn apply(server: &mut Server, old: &Config) {
         server.config.cursor_theme.as_deref(),
         server.config.cursor_size,
     );
+    crate::cursor::set_hide_after(server.cursor, server.config.cursor_hide_after);
     crate::xwayland::set_cursor(server);
 
     // Never reached while locked (refused above), so this cannot re-enable

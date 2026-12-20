@@ -499,6 +499,9 @@ pub struct Config {
     /// (`cursor::set_theme`).
     pub cursor_theme: Option<String>,
     pub cursor_size: Option<u32>,
+    /// `oxin.cursor.hide_after`: hide the cursor once the pointer has gone
+    /// unused this many milliseconds; using it shows it again. 0: never.
+    pub cursor_hide_after: u32,
     /// `oxin.touchpad`: how touchpads tap, scroll, click and move
     /// (`crate::libinput`).
     pub touchpad: Touchpad,
@@ -543,6 +546,7 @@ impl Default for Config {
             xwayland: true,
             cursor_theme: None,
             cursor_size: None,
+            cursor_hide_after: 0,
             touchpad: Touchpad::default(),
             tile_drag: TileDrag::default(),
             tile_resize: true,

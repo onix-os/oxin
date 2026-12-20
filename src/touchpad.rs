@@ -177,6 +177,9 @@ unsafe fn fire(p: *mut Pointer, trigger: u32) {
 unsafe extern "C" fn handle_swipe_begin(userdata: *mut c_void, data: *mut c_void) {
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_pointer_swipe_begin_event);
+    // A hand on the touchpad, as moving it is. Not a hold: a resting
+    // finger or palm while typing would show the cursor.
+    crate::cursor::used(p);
     // Claimed when anything it could turn out to be is bound.
     let claimed = e.fingers == 3
         && [
@@ -298,6 +301,7 @@ unsafe extern "C" fn handle_swipe_end(userdata: *mut c_void, data: *mut c_void) 
 unsafe extern "C" fn handle_pinch_begin(userdata: *mut c_void, data: *mut c_void) {
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_pointer_pinch_begin_event);
+    crate::cursor::used(p);
     let claimed = bound(p, PAD_PINCH_IN) || bound(p, PAD_PINCH_OUT);
     let pad = &mut (*p).touchpad;
     pad.pinch_scale = 1.0;

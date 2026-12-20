@@ -40,7 +40,9 @@ oxin.focus_follows_mouse = false        -- true: the window the pointer enters g
 oxin.cursor_follows_focus = true        -- false: focus keys leave the pointer where it is
 -- The cursor theme and size, for 0xin's cursors and the apps it starts
 -- (XCURSOR_THEME/XCURSOR_SIZE). Unset: what the session sets, else Adwaita, 24.
--- oxin.cursor = { theme = "Bibata-Modern-Classic", size = 24 }
+-- hide_after hides it once the pointer has gone unused that many ms; moving,
+-- clicking, scrolling or a touchpad gesture shows it again. Unset or 0: never.
+-- oxin.cursor = { theme = "Bibata-Modern-Classic", size = 24, hide_after = 3000 }
 -- Touchpads, as libinput offers it. Each setting left out is the touchpad's
 -- own default: tapping is off on most, and a laptop's touchpad stops while
 -- keys are typed or held (bad for WASD games: disable_while_typing = false).

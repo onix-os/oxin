@@ -366,6 +366,7 @@ fn main() {
             server.config.cursor_theme.as_deref(),
             server.config.cursor_size,
         );
+        cursor::set_hide_after(cursor, server.config.cursor_hide_after);
         // Border colors follow keyboard focus, whichever way it moves. Never
         // removed: the seat lives as long as the process (wl_display_destroy
         // is skipped at exit, see the end of main).

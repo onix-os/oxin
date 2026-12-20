@@ -174,6 +174,12 @@ pub(crate) unsafe fn add_timer(
     s
 }
 
+/// Fire a timer made by `add_timer` once more, `delay_ms` from now (again,
+/// if it fired already; instead, if it hadn't yet).
+pub(crate) unsafe fn rearm(s: *mut Source, delay_ms: c_int) {
+    wlr::wl_event_source_timer_update((*s).source, delay_ms);
+}
+
 /// Remove a source made by `add_readable` or `add_timer`; null is a no-op.
 pub(crate) unsafe fn remove_source(s: *mut Source) {
     if s.is_null() {

@@ -1,6 +1,7 @@
 //! The cursor: pointer motion, buttons and scrolling, hit-tested through the
 //! scene to the seat; click and hover focus; the implicit grab a held button
-//! makes; the cursor image. Touchpad gestures are `touchpad`'s, touchscreen
+//! makes; the cursor image, and hiding it when the pointer goes unused
+//! (`oxin.cursor.hide_after`). Touchpad gestures are `touchpad`'s, touchscreen
 //! input `touch`'s; both share this state.
 //!
 //! The state hangs off `wlr_cursor.data` (`pointer`), made with the cursor,
@@ -9,7 +10,7 @@
 use crate::state::Server;
 use crate::{touch, touchpad, wl, wlr};
 use std::ffi::CString;
-use std::os::raw::c_void;
+use std::os::raw::{c_char, c_void};
 use std::ptr;
 use std::sync::OnceLock;
 
@@ -69,6 +70,31 @@ pub(crate) struct Pointer {
     /// `oxin.touchpad`, as it was last set (`set_touchpad`).
     pad_settings: crate::config::Touchpad,
     pub(crate) dnd: crate::dnd::Dnd,
+    /// What the cursor shows, as last set (`set_image`), shown again when it
+    /// comes back from hiding; and the listener that forgets a client's
+    /// surface when it goes.
+    image: Image,
+    image_destroy: *mut wl::Listener,
+    /// `oxin.cursor.hide_after`, in ms (0: never), when the pointer was last
+    /// used (`now_msec`), and whether the cursor is hidden for it. The timer
+    /// runs while it shows; it checks how long it has really been, so using
+    /// the pointer needn't touch it (motion comes hundreds of times a
+    /// second).
+    hide_after: u32,
+    last_used: u32,
+    hidden: bool,
+    hide_timer: *mut wl::Source,
+}
+
+/// A cursor image.
+#[derive(Clone, Copy)]
+enum Image {
+    /// One of the theme's, by name: ours ("default", "grabbing") or one a
+    /// client named through cursor-shape. Both are static strings.
+    Named(*const c_char),
+    /// A client's own surface and hotspot; a null surface is no cursor at
+    /// all (a terminal hides it while you type).
+    Surface(*mut wlr::wlr_surface, i32, i32),
 }
 
 /// The pointer state of `cursor`. Used through the raw pointer, never a
@@ -124,6 +150,12 @@ pub(crate) unsafe fn setup(
         pads: Vec::new(),
         pad_settings: crate::config::Touchpad::default(),
         dnd: crate::dnd::Dnd::new(),
+        image: Image::Named(c"default".as_ptr()),
+        image_destroy: ptr::null_mut(),
+        hide_after: 0,
+        last_used: 0,
+        hidden: false,
+        hide_timer: ptr::null_mut(),
     }));
     (*cursor).data = p as *mut c_void;
     let ud = p as *mut c_void;
@@ -179,10 +211,12 @@ pub(crate) unsafe fn set_theme(
     };
     let mgr = wlr::wlr_xcursor_manager_create(name.as_ptr(), size);
     wlr::wlr_xcursor_manager_load(mgr, 1.0);
-    // The cursor leaves the old manager's images before that goes.
-    wlr::wlr_cursor_set_xcursor(cursor, mgr, c"default".as_ptr());
-    wlr::wlr_xcursor_manager_destroy((*p).cursor_mgr);
+    // The cursor leaves the old manager's images before that goes (a hidden
+    // one shows none).
+    let old = (*p).cursor_mgr;
     (*p).cursor_mgr = mgr;
+    set_image(p, Image::Named(c"default".as_ptr()));
+    wlr::wlr_xcursor_manager_destroy(old);
     std::env::set_var("XCURSOR_THEME", &theme);
     std::env::set_var("XCURSOR_SIZE", size.to_string());
     eprintln!("0xin: cursor theme {theme}, size {size}");
@@ -475,7 +509,7 @@ unsafe fn pointer_update(p: *mut Pointer, time: u32, may_focus: bool) {
     match surface_at(p, x, y) {
         None => {
             // Over the background: our own cursor, nothing focused.
-            wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"default".as_ptr());
+            set_image(p, Image::Named(c"default".as_ptr()));
             wlr::wlr_seat_pointer_clear_focus((*p).seat);
         }
         Some((surface, sx, sy)) => {
@@ -490,7 +524,7 @@ unsafe fn pointer_update(p: *mut Pointer, time: u32, may_focus: bool) {
             if focused.is_null()
                 || (*focused).client != wlr::wl_resource_get_client((*surface).resource)
             {
-                wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"default".as_ptr());
+                set_image(p, Image::Named(c"default".as_ptr()));
             }
             wlr::wlr_seat_pointer_notify_enter((*p).seat, surface, sx, sy);
             wlr::wlr_seat_pointer_notify_motion((*p).seat, time, sx, sy);
@@ -512,7 +546,7 @@ unsafe fn process_motion(p: *mut Pointer, time: u32, may_focus: bool) {
         if Server::with((*p).server, |server| {
             crate::input::grab_motion(server, x, y)
         }) {
-            wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"grabbing".as_ptr());
+            set_image(p, Image::Named(c"grabbing".as_ptr()));
             return;
         }
     }
@@ -555,6 +589,7 @@ unsafe extern "C" fn handle_press_buffer_destroy(userdata: *mut c_void, _data: *
 unsafe extern "C" fn handle_motion(userdata: *mut c_void, data: *mut c_void) {
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_pointer_motion_event);
+    used(p);
     wlr::wlr_cursor_move((*p).cursor, &mut (*e.pointer).base, e.delta_x, e.delta_y);
     process_motion(p, e.time_msec, true);
 }
@@ -562,6 +597,7 @@ unsafe extern "C" fn handle_motion(userdata: *mut c_void, data: *mut c_void) {
 unsafe extern "C" fn handle_motion_absolute(userdata: *mut c_void, data: *mut c_void) {
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_pointer_motion_absolute_event);
+    used(p);
     wlr::wlr_cursor_warp_absolute((*p).cursor, &mut (*e.pointer).base, e.x, e.y);
     process_motion(p, e.time_msec, true);
 }
@@ -569,6 +605,7 @@ unsafe extern "C" fn handle_motion_absolute(userdata: *mut c_void, data: *mut c_
 unsafe extern "C" fn handle_button(userdata: *mut c_void, data: *mut c_void) {
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_pointer_button_event);
+    used(p);
     let (x, y) = ((*(*p).cursor).x, (*(*p).cursor).y);
     if e.state == wlr::wl_pointer_button_state_WL_POINTER_BUTTON_STATE_PRESSED {
         // Click to focus: the window under the cursor gets the keyboard.
@@ -595,7 +632,7 @@ unsafe extern "C" fn handle_button(userdata: *mut c_void, data: *mut c_void) {
                 // The window leaves the pointer for the grab, so it is
                 // entered again (and sets its own cursor over ours) when the
                 // grab ends. Not while a held button keeps it on another.
-                wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, c"grabbing".as_ptr());
+                set_image(p, Image::Named(c"grabbing".as_ptr()));
                 if (*(*p).seat).pointer_state.button_count == 0 {
                     wlr::wlr_seat_pointer_clear_focus((*p).seat);
                 }
@@ -653,6 +690,7 @@ unsafe extern "C" fn handle_button(userdata: *mut c_void, data: *mut c_void) {
 unsafe extern "C" fn handle_axis(userdata: *mut c_void, data: *mut c_void) {
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_pointer_axis_event);
+    used(p);
     // A touchpad's scrolling, times `oxin.touchpad.scroll_factor`.
     let mut delta = e.delta;
     if let Some(factor) = (*p).pad_settings.scroll_factor {
@@ -684,7 +722,99 @@ unsafe extern "C" fn handle_request_set_cursor(userdata: *mut c_void, data: *mut
     let p = userdata as *mut Pointer;
     let e = &*(data as *mut wlr::wlr_seat_pointer_request_set_cursor_event);
     if may_set_cursor(p, e.seat_client) {
-        wlr::wlr_cursor_set_surface((*p).cursor, e.surface, e.hotspot_x, e.hotspot_y);
+        set_image(p, Image::Surface(e.surface, e.hotspot_x, e.hotspot_y));
+    }
+}
+
+/// Show `image` from now on: at once, or when the cursor comes back from
+/// hiding. Every image change goes through here.
+unsafe fn set_image(p: *mut Pointer, image: Image) {
+    wl::remove((*p).image_destroy);
+    (*p).image_destroy = ptr::null_mut();
+    if let Image::Surface(surface, ..) = image {
+        if !surface.is_null() {
+            (*p).image_destroy = wl::listen_once(
+                &mut (*surface).events.destroy,
+                handle_image_destroy,
+                p as *mut c_void,
+            );
+        }
+    }
+    (*p).image = image;
+    if !(*p).hidden {
+        show_image(p);
+    }
+}
+
+unsafe fn show_image(p: *mut Pointer) {
+    match (*p).image {
+        Image::Named(name) => wlr::wlr_cursor_set_xcursor((*p).cursor, (*p).cursor_mgr, name),
+        Image::Surface(surface, x, y) => wlr::wlr_cursor_set_surface((*p).cursor, surface, x, y),
+    }
+}
+
+/// The client's cursor surface went: nothing to show again for it.
+unsafe extern "C" fn handle_image_destroy(userdata: *mut c_void, _data: *mut c_void) {
+    let p = userdata as *mut Pointer;
+    (*p).image_destroy = ptr::null_mut();
+    (*p).image = Image::Surface(ptr::null_mut(), 0, 0);
+}
+
+/// The pointer was used (moved, clicked, scrolled, a touchpad gesture): a
+/// hidden cursor shows again, and the time until it hides counts from now.
+pub(crate) unsafe fn used(p: *mut Pointer) {
+    if (*p).hide_after == 0 {
+        return;
+    }
+    (*p).last_used = now_msec();
+    if (*p).hidden {
+        (*p).hidden = false;
+        show_image(p);
+        wl::rearm((*p).hide_timer, (*p).hide_after as i32);
+    }
+}
+
+/// Hide the cursor if the pointer has gone unused long enough; else look
+/// again when it will have.
+unsafe extern "C" fn handle_hide_timer(userdata: *mut c_void, _source: *mut c_void) {
+    let p = userdata as *mut Pointer;
+    if (*p).hide_after == 0 || (*p).hidden {
+        return;
+    }
+    let idle = now_msec().wrapping_sub((*p).last_used);
+    if idle >= (*p).hide_after {
+        (*p).hidden = true;
+        wlr::wlr_cursor_unset_image((*p).cursor);
+    } else {
+        wl::rearm((*p).hide_timer, ((*p).hide_after - idle) as i32);
+    }
+}
+
+/// `oxin.cursor.hide_after`: hide the cursor after this many ms of the
+/// pointer going unused; 0 never hides it (and shows it, if hidden).
+pub(crate) unsafe fn set_hide_after(cursor: *mut wlr::wlr_cursor, ms: u32) {
+    let p = pointer(cursor);
+    (*p).hide_after = ms;
+    if ms == 0 {
+        wl::remove_source((*p).hide_timer);
+        (*p).hide_timer = ptr::null_mut();
+        if (*p).hidden {
+            (*p).hidden = false;
+            show_image(p);
+        }
+        return;
+    }
+    // Counted from now, shown or not.
+    (*p).last_used = now_msec();
+    if (*p).hide_timer.is_null() {
+        (*p).hide_timer = wl::add_timer(
+            (*p).event_loop,
+            ms as i32,
+            handle_hide_timer,
+            p as *mut c_void,
+        );
+    } else if !(*p).hidden {
+        wl::rearm((*p).hide_timer, ms as i32);
     }
 }
 
@@ -716,11 +846,7 @@ unsafe extern "C" fn handle_request_set_shape(userdata: *mut c_void, data: *mut 
         == wlr::wlr_cursor_shape_manager_v1_device_type_WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER
         && may_set_cursor(p, e.seat_client)
     {
-        wlr::wlr_cursor_set_xcursor(
-            (*p).cursor,
-            (*p).cursor_mgr,
-            wlr::wlr_cursor_shape_v1_name(e.shape),
-        );
+        set_image(p, Image::Named(wlr::wlr_cursor_shape_v1_name(e.shape)));
     }
 }
 

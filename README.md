@@ -40,7 +40,8 @@ automatically to fill the screen instead of floating and overlapping.
 - **Pointer + cursor** with click-to-focus, or focus-follows-mouse
   (`oxin.focus_follows_mouse = true`). Apps ask for their cursor by name
   (`cursor-shape-v1`), drawn from one theme for all, Adwaita unless you pick another
-  (`oxin.cursor`). Touchpads tap, scroll, click and move as you set them
+  (`oxin.cursor`), and hidden after a while unused if you like
+  (`oxin.cursor = { hide_after = 3000 }`, in ms). Touchpads tap, scroll, click and move as you set them
   (`oxin.touchpad`).
 - **Drag and drop** between and within apps (`wl_data_device`): a browser tab along its
   tab bar or out into a window of its own, a file onto another app, with the app's icon
@@ -283,7 +284,8 @@ oxin.border_color_unfocused = { 0.25, 0.25, 0.25 }
 oxin.focus_follows_mouse    = false  -- true: the window the pointer enters gets focus
 oxin.cursor_follows_focus   = true   -- false: focus keys leave the pointer where it is
 oxin.xwayland               = true   -- false: no X11 apps (takes a restart)
-oxin.cursor = { theme = "Adwaita", size = 24 }  -- unset: XCURSOR_THEME/SIZE, else these
+oxin.cursor = { theme = "Adwaita", size = 24,  -- unset: XCURSOR_THEME/SIZE, else these
+                hide_after = 0 }               -- ms unused before it hides (3000: 3 s); 0: never
 oxin.touchpad = { tap = true, natural_scroll = true, disable_while_typing = false }  -- unset: libinput's
 oxin.tile_drag = { sides = { "left", "right", "top", "bottom" }, replace = true }  -- Mod+drag drops
 oxin.tile_resize = true             -- Mod+right-drag moves a tiled window's edges

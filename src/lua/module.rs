@@ -211,6 +211,9 @@ fn seed<'gc>(ctx: Context<'gc>, oxin: Table<'gc>, cfg: &Config) -> Result<(), Er
     if let Some(size) = cfg.cursor_size {
         cursor.set(ctx, "size", i64::from(size))?;
     }
+    if cfg.cursor_hide_after > 0 {
+        cursor.set(ctx, "hide_after", i64::from(cfg.cursor_hide_after))?;
+    }
     oxin.set_raw(&ctx, "cursor".into_value(ctx), cursor.into_value(ctx))?;
     // Only what the config set: the rest is each touchpad's own default.
     let tp = &cfg.touchpad;
@@ -440,9 +443,18 @@ fn apply<'gc>(
                         }
                         cfg.cursor_size = Some(size as u32);
                     }
+                    "hide_after" => {
+                        let ms = want_integer("cursor.hide_after", v)?;
+                        if !(0..=86_400_000).contains(&ms) {
+                            return Err("oxin.cursor.hide_after: milliseconds, 0 for never \
+                                        (at most a day)"
+                                .into());
+                        }
+                        cfg.cursor_hide_after = ms as u32;
+                    }
                     other => {
                         return Err(format!(
-                            "oxin.cursor has no {other:?}; it takes theme and size"
+                            "oxin.cursor has no {other:?}; it takes theme, size and hide_after"
                         ))
                     }
                 }

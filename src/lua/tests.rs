@@ -406,10 +406,18 @@ mod settings {
         )
         .expect("loads");
         assert_eq!(cfg.gap, 6);
+        // Hiding it is off unless asked for, and keeps the theme as it was.
+        assert_eq!(load("oxin.gap = 3").expect("loads").cursor_hide_after, 0);
+        let cfg = load("oxin.cursor = { hide_after = 3000 }").expect("loads");
+        assert_eq!((cfg.cursor_hide_after, cfg.cursor_size), (3000, None));
         for (source, want) in [
             ("oxin.cursor = { size = 4 }", "between 8 and 256"),
             (r#"oxin.cursor = { theme = "" }"#, "theme's name"),
-            ("oxin.cursor = { colour = 1 }", "takes theme and size"),
+            (
+                "oxin.cursor = { colour = 1 }",
+                "takes theme, size and hide_after",
+            ),
+            ("oxin.cursor = { hide_after = -1 }", "0 for never"),
         ] {
             let err = load(source).unwrap_err();
             assert!(err.contains(want), "{source}: {err}");
