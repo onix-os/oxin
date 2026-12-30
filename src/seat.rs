@@ -73,6 +73,16 @@ pub(crate) unsafe fn keyboard_enter(seat: *mut wlr::wlr_seat, surface: *mut wlr:
     }
 }
 
+/// End whatever grab an app has on the seat: an open menu's, which wlroots
+/// starts by itself and which keeps the keyboard and pointer from every
+/// other app until a click outside it. The menu is told it is dismissed.
+/// A drag ends through `dnd::cancel`, which goes first.
+pub(crate) unsafe fn end_grabs(seat: *mut wlr::wlr_seat) {
+    wlr::wlr_seat_keyboard_end_grab(seat);
+    wlr::wlr_seat_pointer_end_grab(seat);
+    wlr::wlr_seat_touch_end_grab(seat);
+}
+
 /// Give a window keyboard focus.
 pub(crate) unsafe fn focus_toplevel(seat: *mut wlr::wlr_seat, tl: *mut crate::state::Toplevel) {
     keyboard_enter(seat, crate::window::surface(tl));

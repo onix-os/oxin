@@ -28,6 +28,8 @@ As soon as a lock request is accepted, 0xin:
   windows, Patin, wvkbd, and every other layer;
 - clears application keyboard focus;
 - cancels active touch sequences and disables compositor gestures;
+- dismisses an open menu, whose grab would keep the keyboard from the lock
+  surface, and drops a long press still being held;
 - rejects ordinary compositor bindings and runtime-control requests;
 - creates, positions, and configures one lock surface for each output;
 - routes pointer, touch, physical-keyboard, and virtual-keyboard input to the
@@ -42,7 +44,8 @@ client is rejected while one is active.
 If the lock client disconnects without unlocking, 0xin remains locked behind
 the opaque fallback. A replacement lock client may connect so the user can
 recover without restarting the compositor. New outputs receive fallback
-covers while locked; output removal destroys its corresponding cover.
+covers while locked; output removal destroys its corresponding cover. If the
+removed output's lock surface had the keyboard, another output's gets it.
 
 Authentication remains the lock client's responsibility. 0xin does not read
 password databases or implement PAM itself.

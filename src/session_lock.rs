@@ -90,6 +90,11 @@ unsafe extern "C" fn handle_new_lock(userdata: *mut c_void, data: *mut c_void) {
     // while locked. An app's drag ends too, dropping nothing.
     crate::input::end_grab(server);
     crate::dnd::cancel(server.seat);
+    // An open menu would keep the keyboard from the lock surface, and a
+    // pending long press would run its action behind the lock: its release
+    // goes to the locker.
+    crate::seat::end_grabs(server.seat);
+    crate::keybindings::cancel_hold(server);
     force_portrait(server);
     cover_all_outputs(server);
     wlr::wlr_seat_keyboard_clear_focus(server.seat);
@@ -151,6 +156,8 @@ unsafe extern "C" fn handle_surface_map(userdata: *mut c_void, _data: *mut c_voi
     let surface = &*(userdata as *mut LockSurface);
     let (_held, server) = Server::enter(surface.server);
     if server.locked && !server.active_lock.is_null() {
+        // An app may have opened a menu since the lock began.
+        crate::seat::end_grabs(server.seat);
         crate::seat::keyboard_enter(server.seat, (*surface.lock_surface).surface);
     }
 }
@@ -161,6 +168,22 @@ unsafe extern "C" fn handle_surface_destroy(userdata: *mut c_void, _data: *mut c
     wl::remove((*surface).destroy_listener);
     let (_held, server) = Server::enter((*surface).server);
     server.lock_surfaces.retain(|&item| item != surface);
+    // Its monitor was unplugged, say. If it had the keyboard, another
+    // monitor's lock surface gets it, or the password would go nowhere.
+    let focused = (*server.seat).keyboard_state.focused_surface;
+    if server.locked
+        && !server.active_lock.is_null()
+        && (focused.is_null() || focused == (*(*surface).lock_surface).surface)
+    {
+        let next = server
+            .lock_surfaces
+            .iter()
+            .map(|&item| (*(*item).lock_surface).surface)
+            .find(|&other| (*other).mapped);
+        if let Some(next) = next {
+            crate::seat::keyboard_enter(server.seat, next);
+        }
+    }
     // wlroots' scene-subsurface helper follows surface destruction itself.
     drop(Box::from_raw(surface));
 }
