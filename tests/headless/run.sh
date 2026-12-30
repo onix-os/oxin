@@ -37,7 +37,7 @@ if [ -z "${OXIN_BIN:-}" ]; then
 fi
 
 # Clients and tools from nixpkgs (none of them need to be installed).
-for pkg in foot grim wlrctl wtype swaybg swaylock gtk3.dev wlopm wl-clipboard slurp lswt; do
+for pkg in foot grim wlrctl wtype swaybg swaylock gtk3.dev wlopm wl-clipboard slurp lswt wayland-utils; do
     path=$(nix build --no-link --print-out-paths "nixpkgs#$pkg" 2>/dev/null | tail -1)
     [ -n "$path" ] || { echo "cannot get nixpkgs#$pkg" >&2; exit 1; }
     PATH="$path/bin:$PATH"
@@ -53,10 +53,10 @@ cursors=$(nix build --no-link --print-out-paths nixpkgs#adwaita-icon-theme | tai
 
 # Test clients from tools/, built when their source changes: vptr (a virtual
 # pointer that can hold a button), grabkeys (a window that asks for every
-# key), locker (a lock screen that can lose a surface), dnd (a window to
-# drag from and drop on) and, below, x11win. Each Wayland one is NAME.c plus
-# the client code of the protocols it speaks, given as
-# "header-name:protocol.xml".
+# key), locker (a lock screen that can lose a surface), sandbox (runs a
+# program as a sandboxed app), dnd (a window to drag from and drop on) and,
+# below, x11win. Each Wayland one is NAME.c plus the client code of the
+# protocols it speaks, given as "header-name:protocol.xml".
 build_tool() {
     local name=$1 bin=$out_root/bin/$1 gen=$out_root/$1-gen
     shift
@@ -78,6 +78,7 @@ build_tool grabkeys "xdg-shell:$wl_proto/stable/xdg-shell/xdg-shell.xml" \
     "inhibit:$wl_proto/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml" \
     || exit 1
 build_tool locker "lock:$wl_proto/staging/ext-session-lock/ext-session-lock-v1.xml" || exit 1
+build_tool sandbox "context:$wl_proto/staging/security-context/security-context-v1.xml" || exit 1
 build_tool dnd "xdg-shell:$wl_proto/stable/xdg-shell/xdg-shell.xml" || exit 1
 # x11win (an X11 window, through 0xin's Xwayland) speaks plain xcb.
 x11win=$out_root/bin/x11win
@@ -123,7 +124,7 @@ run_one() {
         OXIN_RENDERER="$renderer" OXIN_CONFIG="$dir/init.lua" \
         XCURSOR_PATH="$cursors" XCURSOR_THEME= XCURSOR_SIZE= \
         OUT="$dir" TESTS="$here" VPTR="$vptr" GRABKEYS="$out_root/bin/grabkeys" \
-        LOCKER="$out_root/bin/locker" DND="$out_root/bin/dnd" X11WIN="$x11win" \
+        SANDBOX="$out_root/bin/sandbox" LOCKER="$out_root/bin/locker" DND="$out_root/bin/dnd" X11WIN="$x11win" \
         LAYER_DEMO="$layer_demo" \
         CONFIG="$dir/init.lua" \
         VARIANT="$variant" \

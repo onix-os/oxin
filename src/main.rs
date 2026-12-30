@@ -41,6 +41,7 @@ mod output_power;
 mod reload;
 mod remote_access;
 mod render;
+mod sandbox;
 mod scene;
 mod scratchpad;
 mod seat;
@@ -157,6 +158,9 @@ fn main() {
 
         let allocator = wlr::wlr_allocator_autocreate(backend, renderer);
         assert!(!allocator.is_null(), "failed to create wlr_allocator");
+
+        // Sandboxed apps (Flatpaks) see only some of what follows.
+        sandbox::setup(display);
 
         // Buffer-factory globals: wl_shm + linux-dmabuf. Clients need these to
         // hand us pixel buffers; without them no app can show anything.

@@ -460,6 +460,18 @@ with a larger scale, so it looks soft there. And X11 apps can read each other's
 keystrokes and windows, as they always could under X: run what you don't trust as a
 Wayland app.
 
+### Sandboxed apps
+
+A Flatpak app can show windows, be typed into while it has focus, and copy and
+paste, but 0xin doesn't offer it the protocols that reach past its own windows:
+typing or clicking for you, capturing the screen, reading the clipboard without
+focus, listing windows, bars and overlays, locking the screen. It shares the screen
+through the portal, which asks you first. Nothing to set up, but the sandbox has to
+say which apps are its own (`security-context-v1`): Flatpak does from 1.16 on.
+
+Everything you run outside a sandbox is offered all of it. And a sandboxed app that
+is allowed X11 can do to X11 apps what any X11 app can (see above).
+
 ### Screen sharing
 
 Apps share the screen (Discord, a browser in a video call, OBS) and take screenshots

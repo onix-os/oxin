@@ -42,6 +42,7 @@
 #include <wlr/types/wlr_cursor_shape_v1.h> // cursor-shape-v1: a client names a shape we draw
 #include <wlr/types/wlr_virtual_keyboard_v1.h> // on-screen keyboards, remote desktops
 #include <wlr/types/wlr_session_lock_v1.h> // ext-session-lock-v1
+#include <wlr/types/wlr_security_context_v1.h> // which clients are sandboxed (src/sandbox.rs)
 #include <wlr/types/wlr_text_input_v3.h>  // text-input-v3 (on-screen keyboard)
 #include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h> // all keys to a remote desktop
 // For programs that drive the session from outside (src/remote_access.rs).
