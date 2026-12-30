@@ -406,7 +406,8 @@ pub(crate) struct Toplevel {
     /// spiral). Fullscreen wins while both are set.
     pub(crate) floating: bool,
     /// The `oxin.scratchpads` entry this window is, matched by app_id when
-    /// it first commits (or maps). `None` for ordinary windows.
+    /// it first commits (or maps). `None` for ordinary windows, which is what
+    /// tiling a scratchpad makes it (`set_floating`).
     pub(crate) scratchpad: Option<String>,
     /// Set by `oxin.action.pass_keys` for a window that never asked for all
     /// keys itself (no keyboard-shortcuts-inhibit request): while it has

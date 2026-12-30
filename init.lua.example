@@ -130,7 +130,8 @@ oxin.virtual_keyboard_binds = false
 -- Its window is recognised by app_id, so `cmd` has to set it: kitty --class,
 -- foot --app-id. It hides and comes back as a window closes and opens
 -- (oxin.animations). Closing it (Mod+Q, or the program exiting) ends it; the
--- next press starts a fresh one.
+-- next press starts a fresh one. Tiling it (Mod+V) makes it an ordinary
+-- window for good, and the next press starts a fresh one too.
 --
 -- oxin.scratchpads["term"] = {
 --   cmd      = "kitty --class term",  -- a shell; add `-e ~/bin/tool` to run your own

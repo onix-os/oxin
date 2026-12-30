@@ -282,7 +282,8 @@ pub(crate) unsafe fn set_solo(server: &mut Server, tl: *mut Toplevel, on: bool) 
 /// Float or re-tile a window. Floating windows keep their own size (no tiled
 /// states, configures are hints), paint above tiled ones (the `tree_floating`
 /// scene layer), and hold no leaf in the split tree; re-tiling restores the
-/// tiled states so `refresh()`'s sizes bind again.
+/// tiled states so `refresh()`'s sizes bind again. Re-tiling a scratchpad
+/// also makes it an ordinary window: its toggle starts a fresh one.
 pub(crate) unsafe fn set_floating(server: &mut Server, tl: *mut Toplevel, on: bool) {
     if (*tl).floating == on {
         return;
@@ -313,6 +314,9 @@ pub(crate) unsafe fn set_floating(server: &mut Server, tl: *mut Toplevel, on: bo
         let (w, h) = float_default_size(server);
         place_floating(server, tl, w, h);
     } else {
+        if let Some(name) = (*tl).scratchpad.take() {
+            println!("0xin: scratchpad {name}: tiled, now an ordinary window");
+        }
         crate::window::set_tiled(tl, true);
         if !(*tl).fullscreen {
             if let Some(a) = ws_idx {

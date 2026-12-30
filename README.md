@@ -247,7 +247,7 @@ main session. More detail and verification recipes are in
 | `Mod + Alt + Down/Up` | Focus the next/previous monitor   |
 | `Mod + Shift + H/J/K/L` | Move the focused window left/down/up/right |
 | `Mod + F`           | Toggle fullscreen for the focused window |
-| `Mod + V`           | Toggle floating for the focused window |
+| `Mod + V`           | Toggle floating for the focused window; tiling a [scratchpad](#scratchpads) keeps it as an ordinary window |
 | `Mod + left-drag`   | Move a floating window; drag a tiled one beside another, into its place, or to another monitor |
 | `Mod + right-drag`  | Resize a floating window; move a tiled one's edges |
 | `Mod + 1…9`         | Switch to workspace 1–9             |
@@ -399,7 +399,9 @@ area the tiles fill, `gap` in from the bar and the sides, so at full width it
 lines up with them; its `size` is a percentage of that area. Hiding it and showing it again look like
 a window closing and opening: in the rain, or fading, as `oxin.animations` says
 (`open` and `close`; `0` makes it instant). Closing it (`Mod+Q`, or its program
-exiting) ends it, and the next press starts a fresh one. Any number can be
+exiting) ends it, and the next press starts a fresh one. Tiling it (`Mod+V`) makes
+it an ordinary window for good, even if you float it again, and the next press
+starts a fresh scratchpad beside it. Any number can be
 defined, and gestures can toggle them too; `0xinctl scratchpad term` does the
 same from a script or a bar.
 

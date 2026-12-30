@@ -16,6 +16,8 @@
 //! every window (destroy, the scene rebuild after a VT switch, reload) look
 //! at that list too. A *shown* scratchpad is an ordinary floating window on
 //! the workspace it was shown on, and stays there when you switch away.
+//! Tiling it (`Mod+V`) makes it an ordinary window for good (`set_floating`
+//! drops its mark), and the next toggle starts a fresh one.
 
 use std::ffi::CStr;
 use std::time::{Duration, Instant};
@@ -161,8 +163,8 @@ unsafe fn spawn(server: &mut Server, spec: &ScratchpadConfig) {
 }
 
 /// Floating and not fullscreen, the state a scratchpad is shown in — undoing
-/// a `Mod+V` or `Mod+F` from while it was shown, so the next show looks like
-/// every other.
+/// a `Mod+F` from while it was shown, so the next show looks like every
+/// other. (A `Mod+V` needs no undoing: a tiled window is no scratchpad.)
 unsafe fn make_plain_floating(server: &mut Server, tl: *mut Toplevel) {
     if (*tl).fullscreen {
         set_fullscreen(server, tl, false);
