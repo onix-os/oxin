@@ -524,7 +524,7 @@ pub(crate) unsafe fn slide(server: &mut Server, out: usize, from: usize, to: usi
     }
     let end = [f64::from(-dir * bounds.w), 0.0];
     let ms = for_distance(ms, start[1].round() as i32, bounds.w);
-    server.slides.push(Slide {
+    let slide = Slide {
         output,
         from,
         to,
@@ -532,7 +532,8 @@ pub(crate) unsafe fn slide(server: &mut Server, out: usize, from: usize, to: usi
         motion: Spring::new(start, speed, end, now, spring(ms)),
         shift: rounded(start),
         held: None,
-    });
+    };
+    begin(server, slide);
     redraw_all(server);
 }
 
@@ -557,7 +558,7 @@ pub(crate) unsafe fn hold_start(server: &mut Server, out: usize, other: usize) {
     let shown = o.workspace;
     let at = held_shift(side(shown, other), 0.0, bounds.w);
     let now = Instant::now();
-    server.slides.push(Slide {
+    let slide = Slide {
         output,
         from: other,
         to: shown,
@@ -567,7 +568,19 @@ pub(crate) unsafe fn hold_start(server: &mut Server, out: usize, other: usize) {
         // The fingers' speed, smoothed over 30 ms against uneven touchpad
         // events, and none once they have been still for 100 ms.
         held: Some(VelocityTracker::new(at, now)),
-    });
+    };
+    begin(server, slide);
+}
+
+/// Add `slide`, with its windows' scene nodes where it says they are drawn.
+/// `place` works out where a window rests from its node and the slide's
+/// shift: were they to disagree, the `refresh` that follows would take the
+/// difference for a move, and glide the window across the slide.
+unsafe fn begin(server: &mut Server, slide: Slide) {
+    let (from, to, shift) = (slide.from, slide.to, slide.shift);
+    server.slides.push(slide);
+    shift_windows(server, from, shift.0);
+    shift_windows(server, to, shift.1);
 }
 
 /// The swipe has dragged its workspace `p` (0 to 1) of the way in.
@@ -1308,6 +1321,48 @@ mod tests {
         assert_eq!(for_distance(250, -500, 1000), 125);
         assert_eq!(for_distance(250, 0, 1000), 0);
         assert_eq!(for_distance(250, 3000, 1000), 250);
+    }
+
+    /// The fingers let go part-way: laying out again, as a switch does, must
+    /// not send windows that are where they belong gliding off on their own.
+    #[test]
+    fn a_switch_from_part_way_moves_no_window_in_its_workspace() {
+        unsafe {
+            let at = |s: &Server, tl: *mut Toplevel| {
+                let node = &(*(*tl).scene_tree).node;
+                (node.x - shift_of(s, tl), node.y)
+            };
+            let scene = wlr::wlr_scene_create();
+            let tl = crate::tiling::tests::toplevel_at(10, 20, 100, 50);
+            (*tl).scene_tree = wlr::wlr_scene_tree_create(&mut (*scene).tree);
+            (*tl).anim.placed = true;
+            crate::scene::set_tree_position((*tl).scene_tree, 10, 20);
+            let mut server = crate::tiling::tests::server_with(vec![tl]);
+            server.config.animations.layout = 200;
+
+            let (now, shift) = (Instant::now(), [-500.0, 500.0]);
+            let slide = Slide {
+                output: std::ptr::null_mut(),
+                from: 0,
+                to: 1,
+                bounds: A,
+                motion: Spring::new(shift, [0.0; 2], [-1000.0, 0.0], now, spring(200)),
+                shift: rounded(shift),
+                held: None,
+            };
+            begin(&mut server, slide);
+            assert_eq!(
+                (*(*tl).scene_tree).node.x,
+                -490,
+                "drawn where it was let go"
+            );
+            place(&server, tl, target(tl));
+            assert!((*tl).anim.moving.is_none());
+            assert_eq!(at(&server, tl), (10, 20));
+
+            wlr::wlr_scene_node_destroy(&mut (*scene).tree.node);
+            drop(Box::from_raw(tl));
+        }
     }
 
     #[test]
